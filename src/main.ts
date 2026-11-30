@@ -1049,7 +1049,12 @@ class GameApp {
 
     // Strategic Map actions
     this.campaignMapModal.onSelectScenario = (scenarioId: string) => {
-      SaveManager.get().setCurrentScenarioId(scenarioId);
+      const save = SaveManager.get();
+      if (!save.isScenarioUnlocked(scenarioId) && !save.isScenarioCompleted(scenarioId)) {
+        console.warn(`Scenario ${scenarioId} is locked. Complete previous scenario first.`);
+        return;
+      }
+      save.setCurrentScenarioId(scenarioId);
       window.location.reload();
     };
     this.campaignMapModal.onShowInterlude = (fromScenarioId: string, toScenarioId: string) => {

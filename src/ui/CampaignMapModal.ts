@@ -260,11 +260,18 @@ export class CampaignMapModal {
     document.getElementById('intel-btn-deploy')?.addEventListener('click', () => {
       if (!this.selectedScenario) return;
 
-      // All scenarios across Act I, Act II, and Act III unlocked for testing
-      EventBus.get().emit('audio:command');
-      this.hide();
-      if (this.onSelectScenario) {
-        this.onSelectScenario(this.selectedScenario.id);
+      const save = SaveManager.get();
+      const isCompleted = save.isScenarioCompleted(this.selectedScenario.id);
+      const isUnlocked = save.isScenarioUnlocked(this.selectedScenario.id);
+
+      if (isUnlocked || isCompleted) {
+        EventBus.get().emit('audio:command');
+        this.hide();
+        if (this.onSelectScenario) {
+          this.onSelectScenario(this.selectedScenario.id);
+        }
+      } else {
+        EventBus.get().emit('audio:click');
       }
     });
 
@@ -362,8 +369,7 @@ export class CampaignMapModal {
     for (const sc of currentActScenarios) {
       const isSelected = this.selectedScenario?.id === sc.id;
       const isCompleted = save.isScenarioCompleted(sc.id);
-      // All scenarios in Act I, Act II, Act III unlocked for testing
-      const isUnlocked = true;
+      const isUnlocked = save.isScenarioUnlocked(sc.id);
 
       const scBtn = document.createElement('button');
       scBtn.className = 'svga-btn';
@@ -376,14 +382,14 @@ export class CampaignMapModal {
         font-size: 11px;
         font-family: 'Cinzel', serif;
         ${isSelected ? 'background: linear-gradient(180deg, #573c1c 0%, #2e2010 100%); border-color: #ffd166;' : ''}
-        ${!isUnlocked ? 'opacity: 0.5;' : ''}
+        ${!isUnlocked && !isCompleted ? 'opacity: 0.5;' : ''}
       `;
 
       const statusIcon = isCompleted ? '✓' : (isUnlocked ? '⚔' : '🔒');
       const statusColor = isCompleted ? '#2de0a5' : (isUnlocked ? '#ffd166' : '#888');
 
       scBtn.innerHTML = `
-        <span style="color: ${isSelected ? '#ffd166' : '#e8dccb'}; font-weight: 600;">
+        <span style="color: ${isSelected ? '#ffd166' : (isUnlocked || isCompleted ? '#e8dccb' : '#887d72')}; font-weight: 600;">
           ${sc.scenarioIndex}. ${sc.title}
         </span>
         <span style="color: ${statusColor}; font-weight: bold; margin-left: 6px;">${statusIcon}</span>
@@ -410,8 +416,7 @@ export class CampaignMapModal {
     this.selectedScenario = sc;
     const save = SaveManager.get();
     const isCompleted = save.isScenarioCompleted(sc.id);
-    // All scenarios in Act I, Act II, Act III unlocked for testing
-    const isUnlocked = true;
+    const isUnlocked = save.isScenarioUnlocked(sc.id);
 
     document.getElementById('intel-scenario-title')!.textContent = `${sc.scenarioIndex}. ${sc.title}`;
     document.getElementById('intel-scenario-meta')!.textContent = `Act ${sc.act} · ${sc.yearBC} BC · ${sc.region}`;
@@ -436,6 +441,8 @@ export class CampaignMapModal {
       statusEl.style.border = '1px solid #2de0a5';
       deployBtn.textContent = '↺ REPLAY MISSION';
       deployBtn.style.opacity = '1';
+      deployBtn.disabled = false;
+      deployBtn.style.cursor = 'pointer';
     } else if (isUnlocked) {
       statusEl.textContent = '⚔ ACTIVE CAMPAIGN MANDATE';
       statusEl.style.background = 'rgba(255, 209, 102, 0.2)';
@@ -443,6 +450,8 @@ export class CampaignMapModal {
       statusEl.style.border = '1px solid #ffd166';
       deployBtn.textContent = '⚔ COMMENCE MISSION';
       deployBtn.style.opacity = '1';
+      deployBtn.disabled = false;
+      deployBtn.style.cursor = 'pointer';
     } else {
       statusEl.textContent = '🔒 TERRITORY LOCKED';
       statusEl.style.background = 'rgba(74, 62, 51, 0.3)';
@@ -450,6 +459,8 @@ export class CampaignMapModal {
       statusEl.style.border = '1px solid #4a3e33';
       deployBtn.textContent = '🔒 COMPLETE PRIOR MANDATES';
       deployBtn.style.opacity = '0.5';
+      deployBtn.disabled = true;
+      deployBtn.style.cursor = 'not-allowed';
     }
 
     this.drawStrategicMap();
@@ -1495,11 +1506,12 @@ export class CampaignMapModal {
       const ny = my(sc.mapY);
 
       const isCompleted = save.isScenarioCompleted(sc.id);
+      const isUnlocked = save.isScenarioUnlocked(sc.id);
       const isCurrent = save.getData().currentScenarioId === sc.id;
       const isSelected = sc.id === this.selectedScenario?.id;
 
       // Glow halo for active / selected
-      if (isSelected || isCurrent) {
+      if (isSelected || (isCurrent && isUnlocked)) {
         ctx.fillStyle = isSelected ? 'rgba(255, 209, 102, 0.4)' : 'rgba(45, 224, 165, 0.3)';
         ctx.beginPath();
         ctx.arc(nx, ny, 19, 0, Math.PI * 2);
@@ -1521,20 +1533,24 @@ export class CampaignMapModal {
         ctx.fillStyle = '#2de0a5';
         ctx.fill();
         ctx.strokeStyle = '#ffffff';
-      } else {
+      } else if (isUnlocked) {
         ctx.fillStyle = '#ffd166';
         ctx.fill();
         ctx.strokeStyle = '#8a6234';
+      } else {
+        ctx.fillStyle = '#3a2f27';
+        ctx.fill();
+        ctx.strokeStyle = '#5a4c3f';
       }
       ctx.lineWidth = 2.5;
       ctx.stroke();
 
-      // Node number inside circle
-      ctx.fillStyle = '#0f0c09';
-      ctx.font = 'bold 10.5px Cinzel, serif';
+      // Node number or lock inside circle
+      ctx.fillStyle = (isCompleted || isUnlocked) ? '#0f0c09' : '#887d72';
+      ctx.font = (isCompleted || isUnlocked) ? 'bold 10.5px Cinzel, serif' : '9px sans-serif';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillText(sc.scenarioIndex.toString(), nx, ny);
+      ctx.fillText((isCompleted || isUnlocked) ? sc.scenarioIndex.toString() : '🔒', nx, ny);
 
       // Node title plaque with background pill for perfect readability
       ctx.save();
@@ -1545,13 +1561,13 @@ export class CampaignMapModal {
       const pillX = nx - pillW / 2;
       const pillY = ny + 15;
 
-      ctx.fillStyle = isSelected ? 'rgba(30, 22, 16, 0.95)' : 'rgba(15, 12, 10, 0.85)';
+      ctx.fillStyle = isSelected ? 'rgba(30, 22, 16, 0.95)' : ((isCompleted || isUnlocked) ? 'rgba(15, 12, 10, 0.85)' : 'rgba(10, 8, 7, 0.7)');
       ctx.fillRect(pillX, pillY, pillW, pillH);
-      ctx.strokeStyle = isSelected ? '#ffd166' : '#5a4c3f';
+      ctx.strokeStyle = isSelected ? '#ffd166' : ((isCompleted || isUnlocked) ? '#5a4c3f' : '#33271d');
       ctx.lineWidth = 1;
       ctx.strokeRect(pillX, pillY, pillW, pillH);
 
-      ctx.fillStyle = isSelected ? '#ffd166' : '#e8dccb';
+      ctx.fillStyle = isSelected ? '#ffd166' : ((isCompleted || isUnlocked) ? '#e8dccb' : '#6b5d4f');
       ctx.fillText(sc.title, nx, pillY + 9);
       ctx.restore();
     }

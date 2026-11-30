@@ -1,3 +1,5 @@
+import { CAMPAIGN_SCENARIOS } from '../data/campaignActs.ts';
+
 export interface ChronicleRecord {
   scenarioId: string;
   title: string;
@@ -111,6 +113,13 @@ export class SaveManager {
 
   public isScenarioCompleted(scenarioId: string): boolean {
     return this.data.completedScenarios.includes(scenarioId);
+  }
+
+  public isScenarioUnlocked(scenarioId: string): boolean {
+    const idx = CAMPAIGN_SCENARIOS.findIndex(s => s.id === scenarioId);
+    if (idx <= 0) return true; // Primo scenario sbloccato di default
+    const prevScenario = CAMPAIGN_SCENARIOS[idx - 1];
+    return this.isScenarioCompleted(prevScenario.id);
   }
 
   public hasSeenPrologue(): boolean {
