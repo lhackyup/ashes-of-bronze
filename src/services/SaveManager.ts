@@ -26,7 +26,7 @@ export interface CampaignSaveData {
   hasSeenPrologue?: boolean;
 }
 
-const STORAGE_KEY = 'ashes_of_bronze_save_v1';
+const STORAGE_KEY = 'ashes_of_bronze_save_v2';
 
 const DEFAULT_SETTINGS: GameSettings = {
   bgmVolume: 0.7,
@@ -37,7 +37,7 @@ const DEFAULT_SETTINGS: GameSettings = {
 };
 
 const DEFAULT_SAVE: CampaignSaveData = {
-  version: 1,
+  version: 2,
   currentScenarioId: 'scenario_01_horned_sails',
   completedScenarios: [],
   chronicles: [],
@@ -113,6 +113,14 @@ export class SaveManager {
 
   public isScenarioCompleted(scenarioId: string): boolean {
     return this.data.completedScenarios.includes(scenarioId);
+  }
+
+  public unmarkScenarioCompleted(scenarioId: string): void {
+    const idx = this.data.completedScenarios.indexOf(scenarioId);
+    if (idx >= 0) {
+      this.data.completedScenarios.splice(idx, 1);
+      this.save();
+    }
   }
 
   public isScenarioUnlocked(scenarioId: string): boolean {

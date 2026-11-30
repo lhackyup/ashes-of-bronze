@@ -200,6 +200,10 @@ export class ObjectiveManager {
           text: 'Disaster! The Bronze Foundry has been reduced to ashes! Our casting molds are lost!',
           isAlert: true
         });
+        if (foundryObj.isPrimary) {
+          this.triggerDefeat('The Bronze Foundry has been reduced to ashes! Without casting molds, our people cannot forge weapons to survive the sea invasion.');
+          return;
+        }
       } else if (playerFoundry && playerFoundry.hp > 0) {
         foundryObj.currentAmount = 1;
       }
@@ -445,7 +449,14 @@ export class ObjectiveManager {
     // Emit live HUD tracking state
     EventBus.get().emit('objectives:updated', this.objectives);
 
-    // 4. Check Victory Condition
+    // 4. Check Defeat on Primary Failure
+    const failedPrimary = this.objectives.find(o => o.isPrimary && o.isFailed);
+    if (failedPrimary) {
+      this.triggerDefeat(`Critical Mandate Failed: ${failedPrimary.description}`);
+      return;
+    }
+
+    // 5. Check Victory Condition
     if (allPrimariesDone && this.objectives.some(o => o.isPrimary)) {
       const defendPrimaryObj = this.objectives.find(o => (o.id === 'defend_megaron' || (o.type === 'protect_entity' && o.targetId === 'acropolis')) && o.isPrimary);
       if (defendPrimaryObj && !defendPrimaryObj.isFailed) {

@@ -19,6 +19,9 @@ export class DebriefingModal {
   }
 
   public showDefeat(reason: string, stats: MissionStats, objectives: ObjectiveProgress[], scenarioId?: string): void {
+    const curScenarioId = scenarioId || SaveManager.get().getCurrentScenarioId();
+    SaveManager.get().setCurrentScenarioId(curScenarioId);
+    SaveManager.get().unmarkScenarioCompleted(curScenarioId);
     this.renderModal(false, stats, objectives, reason, scenarioId);
   }
 
@@ -259,6 +262,8 @@ export class DebriefingModal {
       document.getElementById('debrief-retry-btn')?.addEventListener('click', () => {
         EventBus.get().emit('audio:click');
         this.hide();
+        SaveManager.get().setCurrentScenarioId(curScenarioId);
+        SaveManager.get().unmarkScenarioCompleted(curScenarioId);
         if (this.onRestartCallback) this.onRestartCallback();
         else window.location.reload();
       });
