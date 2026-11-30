@@ -27,8 +27,9 @@ export class ScenarioLoader {
   public static async loadScenario(scenarioId: string): Promise<ScenarioData> {
     const actFolder = scenarioId.startsWith('scenario_09') || scenarioId.startsWith('scenario_10') ? 'act3' :
       (scenarioId.startsWith('scenario_06') || scenarioId.startsWith('scenario_07') || scenarioId.startsWith('scenario_08') ? 'act2' : 'act1');
+    const base = import.meta.env.BASE_URL.endsWith('/') ? import.meta.env.BASE_URL : `${import.meta.env.BASE_URL}/`;
     try {
-      const response = await fetch(`/campaigns/${actFolder}/${scenarioId}.json`);
+      const response = await fetch(`${base}campaigns/${actFolder}/${scenarioId}.json`);
       if (response.ok) {
         return (await response.json()) as ScenarioData;
       }

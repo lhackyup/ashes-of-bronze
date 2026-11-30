@@ -1,6 +1,7 @@
 import { defineConfig } from 'vite';
 
 export default defineConfig({
+  base: '/ashes-of-bronze/',
   root: '.',
   publicDir: 'public',
   server: {

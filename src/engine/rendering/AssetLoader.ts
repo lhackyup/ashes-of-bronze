@@ -37,10 +37,13 @@ export class AssetLoader {
       { id: 'sea_raider', file: '/assets/units/unit_raider.png' }
     ];
 
+    const baseUrl = import.meta.env.BASE_URL.endsWith('/') ? import.meta.env.BASE_URL : `${import.meta.env.BASE_URL}/`;
+    const assetUrl = (path: string) => `${baseUrl}${path.startsWith('/') ? path.slice(1) : path}`;
+
     const loadImg = (url: string): Promise<HTMLImageElement> =>
       new Promise((resolve) => {
         const img = new Image();
-        img.src = url;
+        img.src = assetUrl(url);
         img.onload = () => resolve(img);
         img.onerror = () => resolve(img); // Non-blocking fallback
       });
