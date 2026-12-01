@@ -1,6 +1,7 @@
 import { EventBus } from '../core/EventBus.ts';
 import { SVGAProceduralBank } from '../engine/rendering/SVGAProceduralBank.ts';
 import { NarrativeInterlude, NARRATIVE_INTERLUDES } from '../data/narrativeInterludes.ts';
+import { SaveManager } from '../services/SaveManager.ts';
 
 export class NarrativeInterludeModal {
   private overlayEl: HTMLElement | null = null;
@@ -42,6 +43,12 @@ export class NarrativeInterludeModal {
   }
 
   public show(fromScenarioId: string, toScenarioId: string): void {
+    const save = SaveManager.get();
+    if (!save.isScenarioUnlocked(toScenarioId)) {
+      console.warn(`Cannot open interlude for locked scenario: ${toScenarioId}`);
+      return;
+    }
+
     const key = Object.keys(NARRATIVE_INTERLUDES).find(
       k => NARRATIVE_INTERLUDES[k].fromScenarioId === fromScenarioId && NARRATIVE_INTERLUDES[k].toScenarioId === toScenarioId
     );
@@ -49,7 +56,8 @@ export class NarrativeInterludeModal {
     if (key && NARRATIVE_INTERLUDES[key]) {
       this.currentInterlude = NARRATIVE_INTERLUDES[key];
     } else {
-      this.currentInterlude = NARRATIVE_INTERLUDES['interlude_4_to_5'];
+      console.warn(`No matching narrative interlude for ${fromScenarioId} -> ${toScenarioId}`);
+      return;
     }
 
     this.currentTab = 'aftermath';
@@ -453,6 +461,10 @@ export class NarrativeInterludeModal {
     });
 
     document.getElementById('interlude-proceed-btn')?.addEventListener('click', () => {
+      if (!SaveManager.get().isScenarioUnlocked(data.toScenarioId)) {
+        EventBus.get().emit('audio:click');
+        return;
+      }
       EventBus.get().emit('audio:command');
       this.hide();
       if (this.onProceedToNext) {

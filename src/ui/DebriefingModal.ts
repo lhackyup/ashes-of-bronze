@@ -8,20 +8,31 @@ export class DebriefingModal {
   private overlayEl: HTMLElement | null = null;
   private onRestartCallback?: () => void;
   private onNextCallback?: (fromScenarioId: string, nextScenarioId: string) => void;
+  private onLoadSavedCallback?: () => void;
 
-  constructor(onRestart?: () => void, onNext?: (fromScenarioId: string, nextScenarioId: string) => void) {
+  constructor(
+    onRestart?: () => void,
+    onNext?: (fromScenarioId: string, nextScenarioId: string) => void,
+    onLoadSaved?: () => void
+  ) {
     this.onRestartCallback = onRestart;
     this.onNextCallback = onNext;
+    this.onLoadSavedCallback = onLoadSaved;
   }
 
   public showVictory(stats: MissionStats, objectives: ObjectiveProgress[], scenarioId?: string): void {
+    const failedPrimary = objectives.find(o => o.isPrimary && o.isFailed);
+    if (failedPrimary) {
+      this.showDefeat(`Critical Mandate Failed: ${failedPrimary.description}`, stats, objectives, scenarioId);
+      return;
+    }
     this.renderModal(true, stats, objectives, undefined, scenarioId);
   }
 
   public showDefeat(reason: string, stats: MissionStats, objectives: ObjectiveProgress[], scenarioId?: string): void {
     const curScenarioId = scenarioId || SaveManager.get().getCurrentScenarioId();
-    SaveManager.get().setCurrentScenarioId(curScenarioId);
     SaveManager.get().unmarkScenarioCompleted(curScenarioId);
+    SaveManager.get().setCurrentScenarioId(curScenarioId);
     this.renderModal(false, stats, objectives, reason, scenarioId);
   }
 
@@ -111,6 +122,15 @@ export class DebriefingModal {
         </div>
       `;
     }
+
+    const savedBattleForCur = !isVictory
+      ? SaveManager.get().getBattleSnapshot()
+      : null;
+    const canLoadSaved = Boolean(
+      savedBattleForCur &&
+      savedBattleForCur.scenarioId === curScenarioId &&
+      SaveManager.get().isScenarioUnlocked(curScenarioId)
+    );
 
     overlay.innerHTML = `
       <div class="stone-panel" style="
@@ -227,6 +247,17 @@ export class DebriefingModal {
               ${nextScenario ? `Next Scenario: ${nextScenario.title} ➔` : 'Strategic Map ➔'}
             </button>
           ` : `
+            ${canLoadSaved ? `
+              <button id="debrief-load-saved-btn" class="svga-btn" style="
+                padding: 8px 18px;
+                background: linear-gradient(180deg, #2d4a6e 0%, #192b42 100%);
+                border-color: #38bdf8;
+                color: #f0f9ff;
+                font-weight: bold;
+              ">
+                📂 Load Saved Battle
+              </button>
+            ` : ''}
             <button id="debrief-retry-btn" class="svga-btn" style="
               padding: 8px 22px;
               background: linear-gradient(180deg, #782828 0%, #4a1515 100%);
@@ -259,6 +290,11 @@ export class DebriefingModal {
         }
       });
     } else {
+      document.getElementById('debrief-load-saved-btn')?.addEventListener('click', () => {
+        EventBus.get().emit('audio:command');
+        this.hide();
+        if (this.onLoadSavedCallback) this.onLoadSavedCallback();
+      });
       document.getElementById('debrief-retry-btn')?.addEventListener('click', () => {
         EventBus.get().emit('audio:click');
         this.hide();

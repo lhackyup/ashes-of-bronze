@@ -248,12 +248,17 @@ export class CampaignMapModal {
 
     document.getElementById('intel-btn-interlude')?.addEventListener('click', () => {
       if (!this.selectedScenario) return;
-      EventBus.get().emit('audio:click');
+      const save = SaveManager.get();
       const curIdx = this.selectedScenario.scenarioIndex;
-      const prevScenario = curIdx > 1 ? CAMPAIGN_SCENARIOS[curIdx - 2] : null;
-      if (this.onShowInterlude) {
+      if (curIdx <= 1 || !save.isScenarioUnlocked(this.selectedScenario.id)) {
+        EventBus.get().emit('audio:click');
+        return;
+      }
+      EventBus.get().emit('audio:click');
+      const prevScenario = CAMPAIGN_SCENARIOS[curIdx - 2];
+      if (this.onShowInterlude && prevScenario) {
         this.hide();
-        this.onShowInterlude(prevScenario ? prevScenario.id : 'scenario_01_horned_sails', this.selectedScenario.id);
+        this.onShowInterlude(prevScenario.id, this.selectedScenario.id);
       }
     });
 
@@ -261,10 +266,9 @@ export class CampaignMapModal {
       if (!this.selectedScenario) return;
 
       const save = SaveManager.get();
-      const isCompleted = save.isScenarioCompleted(this.selectedScenario.id);
       const isUnlocked = save.isScenarioUnlocked(this.selectedScenario.id);
 
-      if (isUnlocked || isCompleted) {
+      if (isUnlocked) {
         EventBus.get().emit('audio:command');
         this.hide();
         if (this.onSelectScenario) {
@@ -368,7 +372,7 @@ export class CampaignMapModal {
     const currentActScenarios = CAMPAIGN_SCENARIOS.filter(s => s.act === this.selectedActIndex);
     for (const sc of currentActScenarios) {
       const isSelected = this.selectedScenario?.id === sc.id;
-      const isCompleted = save.isScenarioCompleted(sc.id);
+      const isCompleted = save.isScenarioCompleted(sc.id) && save.isScenarioUnlocked(sc.id);
       const isUnlocked = save.isScenarioUnlocked(sc.id);
 
       const scBtn = document.createElement('button');
@@ -382,14 +386,14 @@ export class CampaignMapModal {
         font-size: 11px;
         font-family: 'Cinzel', serif;
         ${isSelected ? 'background: linear-gradient(180deg, #573c1c 0%, #2e2010 100%); border-color: #ffd166;' : ''}
-        ${!isUnlocked && !isCompleted ? 'opacity: 0.5;' : ''}
+        ${!isUnlocked ? 'opacity: 0.5;' : ''}
       `;
 
       const statusIcon = isCompleted ? '✓' : (isUnlocked ? '⚔' : '🔒');
       const statusColor = isCompleted ? '#2de0a5' : (isUnlocked ? '#ffd166' : '#888');
 
       scBtn.innerHTML = `
-        <span style="color: ${isSelected ? '#ffd166' : (isUnlocked || isCompleted ? '#e8dccb' : '#887d72')}; font-weight: 600;">
+        <span style="color: ${isSelected ? '#ffd166' : (isUnlocked ? '#e8dccb' : '#887d72')}; font-weight: 600;">
           ${sc.scenarioIndex}. ${sc.title}
         </span>
         <span style="color: ${statusColor}; font-weight: bold; margin-left: 6px;">${statusIcon}</span>
@@ -424,6 +428,7 @@ export class CampaignMapModal {
 
     const statusEl = document.getElementById('intel-scenario-status')!;
     const deployBtn = document.getElementById('intel-btn-deploy') as HTMLButtonElement;
+    const interludeBtn = document.getElementById('intel-btn-interlude') as HTMLButtonElement;
     const prologueBtn = document.getElementById('intel-btn-epic-prologue') as HTMLButtonElement;
     const epilogueBtn = document.getElementById('intel-btn-epic-epilogue') as HTMLButtonElement;
 
@@ -431,10 +436,15 @@ export class CampaignMapModal {
       prologueBtn.style.display = sc.id === 'scenario_01_horned_sails' ? 'block' : 'none';
     }
     if (epilogueBtn) {
-      epilogueBtn.style.display = (sc.id === 'scenario_10_the_iron_dawn' && isCompleted) ? 'block' : 'none';
+      epilogueBtn.style.display = (sc.id === 'scenario_10_the_iron_dawn' && isCompleted && isUnlocked) ? 'block' : 'none';
+    }
+    if (interludeBtn) {
+      const canShowInterlude = sc.scenarioIndex > 1 && isUnlocked;
+      interludeBtn.style.display = canShowInterlude ? 'block' : 'none';
+      interludeBtn.disabled = !canShowInterlude;
     }
 
-    if (isCompleted) {
+    if (isCompleted && isUnlocked) {
       statusEl.textContent = '✓ TERRITORY SECURED';
       statusEl.style.background = 'rgba(45, 224, 165, 0.2)';
       statusEl.style.color = '#2de0a5';
@@ -1505,8 +1515,8 @@ export class CampaignMapModal {
       const nx = mx(sc.mapX);
       const ny = my(sc.mapY);
 
-      const isCompleted = save.isScenarioCompleted(sc.id);
       const isUnlocked = save.isScenarioUnlocked(sc.id);
+      const isCompleted = save.isScenarioCompleted(sc.id) && isUnlocked;
       const isCurrent = save.getData().currentScenarioId === sc.id;
       const isSelected = sc.id === this.selectedScenario?.id;
 

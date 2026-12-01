@@ -206,7 +206,7 @@ export const BUILDINGS: Record<string, BuildingDef> = {
     maxHp: 99999,
     cost: {},
     buildTime: 0,
-    description: 'An ancient natural cavern cleft deep into the bedrock. Indestructible lair of the Levantine Lion.',
+    description: 'An ancient natural cavern cleft deep into the bedrock. Indestructible lair of the Levantine Lion — only the beast itself can be slain.',
     requiresFoundation: false,
     indestructible: true
   },

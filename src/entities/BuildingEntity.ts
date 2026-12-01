@@ -24,6 +24,8 @@ export class BuildingEntity {
   public isSelected: boolean = false;
   public constructionParticleTimer: number = 0;
   public trainingQueue: TrainingQueueItem[] = [];
+  public isSpawnBlocked: boolean = false;
+  public hasWarnedSpawnBlocked: boolean = false;
   public customName?: string;
   public customDescription?: string;
 
@@ -67,13 +69,16 @@ export class BuildingEntity {
     return this.buildProgress >= 1.0;
   }
 
-  public updateTraining(dt: number): string | null {
+  public updateTraining(dt: number, canSpawn: boolean = true): string | null {
     if (this.buildProgress < 1.0) return null;
     if (this.trainingQueue.length === 0) return null;
 
     const current = this.trainingQueue[0];
-    current.remainingTime -= dt;
+    current.remainingTime = Math.max(0, current.remainingTime - dt);
     if (current.remainingTime <= 0) {
+      if (!canSpawn) {
+        return null;
+      }
       this.trainingQueue.shift();
       return current.unitDefId;
     }

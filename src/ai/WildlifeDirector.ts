@@ -4,6 +4,7 @@ import { GridGraph } from '../engine/pathfinding/GridGraph.ts';
 import { AStar } from '../engine/pathfinding/AStar.ts';
 import { EventBus } from '../core/EventBus.ts';
 import { TILE_SIZE } from '../data/terrain.ts';
+import type { WildlifeDirectorSnapshot } from '../services/SaveManager.ts';
 
 export class WildlifeDirector {
   public denBuilding: BuildingEntity | null = null;
@@ -188,5 +189,42 @@ export class WildlifeDirector {
       y: denSpawnY,
       timer: 8.0 // Visible on minimap for 8 seconds
     };
+  }
+
+  public exportSnapshot(): WildlifeDirectorSnapshot {
+    return {
+      denTx: this.denTx,
+      denTy: this.denTy,
+      isLionSlain: this.isLionSlain,
+      sortiesCompleted: this.sortiesCompleted,
+      nextSortieTimer: this.nextSortieTimer,
+      sortieDurationTimer: this.sortieDurationTimer,
+      isSortieActive: this.isSortieActive,
+      activeLionId: this.activeLion && this.activeLion.hp > 0 ? this.activeLion.id : null
+    };
+  }
+
+  public restoreSnapshot(
+    snap: WildlifeDirectorSnapshot,
+    units: UnitEntity[],
+    buildings: BuildingEntity[]
+  ): void {
+    this.denTx = snap.denTx;
+    this.denTy = snap.denTy;
+    this.isLionSlain = Boolean(snap.isLionSlain);
+    this.sortiesCompleted = snap.sortiesCompleted ?? 0;
+    this.nextSortieTimer = snap.nextSortieTimer ?? 130;
+    this.sortieDurationTimer = snap.sortieDurationTimer ?? 0;
+    this.isSortieActive = Boolean(snap.isSortieActive);
+    this.minimapAlertPing = null;
+
+    this.denBuilding = buildings.find(b => b.defId === 'lion_den') || null;
+    this.activeLion = snap.activeLionId !== null
+      ? (units.find(u => u.id === snap.activeLionId && u.hp > 0) || null)
+      : null;
+
+    if (this.isSortieActive && !this.activeLion && !this.isLionSlain) {
+      this.isSortieActive = false;
+    }
   }
 }

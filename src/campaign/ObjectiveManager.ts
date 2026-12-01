@@ -4,6 +4,7 @@ import { UnitEntity } from '../entities/UnitEntity.ts';
 import { EconomySystem } from '../systems/EconomySystem.ts';
 import { TacticalDirector } from '../ai/TacticalDirector.ts';
 import { ScenarioData } from '../data/types.ts';
+import type { ObjectiveManagerSnapshot } from '../services/SaveManager.ts';
 
 export interface ObjectiveProgress {
   id: string;
@@ -35,7 +36,7 @@ export class ObjectiveManager {
     buildingsErected: 0
   };
 
-  private isGameOver: boolean = false;
+  public isGameOver: boolean = false;
   private hadFoundryAtStart: boolean = false;
   private hadBarracksAtStart: boolean = false;
   private hadStablesAtStart: boolean = false;
@@ -53,6 +54,15 @@ export class ObjectiveManager {
 
     if (rawObjs?.primary) {
       for (const obj of rawObjs.primary) {
+        if (obj.id === 'destroy_forest_ambush') {
+          this.hadAmbushCampAtStart = true;
+        }
+        if (obj.id === 'keep_barracks_alive') {
+          this.hadBarracksAtStart = true;
+        }
+        if (obj.id === 'keep_foundry_alive') {
+          this.hadFoundryAtStart = true;
+        }
         this.objectives.push({
           id: obj.id,
           type: obj.type,
@@ -189,11 +199,14 @@ export class ObjectiveManager {
       return;
     }
 
-    // 2. Check Secondary Objectives (protect_entity)
+    // 2. Check Protect-Entity Objectives (primary & secondary)
     const foundryObj = this.objectives.find(o => o.id === 'keep_foundry_alive');
     if (foundryObj && !foundryObj.isFailed) {
       const playerFoundry = buildings.find(b => b.owner === 'player' && b.defId === 'bronze_foundry');
-      if (this.hadFoundryAtStart && (!playerFoundry || playerFoundry.hp <= 0)) {
+      if (playerFoundry && playerFoundry.hp > 0) {
+        this.hadFoundryAtStart = true;
+        foundryObj.currentAmount = 1;
+      } else if (this.hadFoundryAtStart) {
         foundryObj.isFailed = true;
         EventBus.get().emit('advisor:message', {
           speaker: 'tarkhunta',
@@ -204,38 +217,46 @@ export class ObjectiveManager {
           this.triggerDefeat('The Bronze Foundry has been reduced to ashes! Without casting molds, our people cannot forge weapons to survive the sea invasion.');
           return;
         }
-      } else if (playerFoundry && playerFoundry.hp > 0) {
-        foundryObj.currentAmount = 1;
       }
     }
 
     const barracksObj = this.objectives.find(o => o.id === 'keep_barracks_alive');
     if (barracksObj && !barracksObj.isFailed) {
       const playerBarracks = buildings.find(b => b.owner === 'player' && b.defId === 'barracks');
-      if (this.hadBarracksAtStart && (!playerBarracks || playerBarracks.hp <= 0)) {
+      if (playerBarracks && playerBarracks.hp > 0) {
+        this.hadBarracksAtStart = true;
+        barracksObj.currentAmount = 1;
+      } else if (this.hadBarracksAtStart) {
         barracksObj.isFailed = true;
         EventBus.get().emit('advisor:message', {
           speaker: 'tarkhunta',
           text: 'The Militia Barracks has been razed! Our arms training is broken!',
           isAlert: true
         });
-      } else if (playerBarracks && playerBarracks.hp > 0) {
-        barracksObj.currentAmount = 1;
+        if (barracksObj.isPrimary) {
+          this.triggerDefeat('The Militia Barracks has been razed! Our arms training is broken.');
+          return;
+        }
       }
     }
 
     const stablesObj = this.objectives.find(o => o.id === 'keep_stables_alive');
     if (stablesObj && !stablesObj.isFailed) {
       const playerStables = buildings.find(b => b.owner === 'player' && b.defId === 'chariot_stable');
-      if (this.hadStablesAtStart && (!playerStables || playerStables.hp <= 0)) {
+      if (playerStables && playerStables.hp > 0) {
+        this.hadStablesAtStart = true;
+        stablesObj.currentAmount = 1;
+      } else if (this.hadStablesAtStart) {
         stablesObj.isFailed = true;
         EventBus.get().emit('advisor:message', {
           speaker: 'zalpa',
           text: 'Disaster! The War Chariot Stables have been razed by the raiders! Our chariot breeding is broken!',
           isAlert: true
         });
-      } else if (playerStables && playerStables.hp > 0) {
-        stablesObj.currentAmount = 1;
+        if (stablesObj.isPrimary) {
+          this.triggerDefeat('The War Chariot Stables have been razed by the raiders! Our chariot breeding is broken.');
+          return;
+        }
       }
     }
 
@@ -385,6 +406,13 @@ export class ObjectiveManager {
         } else if (obj.isPrimary) {
           allPrimariesDone = false;
         }
+      } else if (obj.id === 'liberate_granaries' || (obj.type === 'gather_resource' && obj.targetId === 'grain')) {
+        obj.currentAmount = Math.floor(resources.grain);
+        if (resources.grain >= (obj.targetAmount || 500)) {
+          this.completeObjective(obj);
+        } else if (obj.isPrimary) {
+          allPrimariesDone = false;
+        }
       } else if (obj.id === 'gather_tin' || obj.id === 'gather_cargo' || obj.type === 'gather_resource') {
         const totalTin = Math.max(Math.floor(resources.tin), this.stats.tinHarvested);
         obj.currentAmount = totalTin;
@@ -436,6 +464,9 @@ export class ObjectiveManager {
           }
         } else {
           obj.currentAmount = 0;
+          if (obj.isPrimary) {
+            allPrimariesDone = false;
+          }
         }
       } else if (obj.id === 'preserve_watchtowers') {
         const survivingTowers = buildings.filter(b => b.owner === 'player' && (b.defId === 'watchtower' || b.defId === 'signal_beacon') && b.hp > 0).length;
@@ -456,8 +487,25 @@ export class ObjectiveManager {
       return;
     }
 
-    // 5. Check Victory Condition
-    if (allPrimariesDone && this.objectives.some(o => o.isPrimary)) {
+    // 5. Check Victory Condition (strictly requires EVERY primary objective to succeed and NONE failed)
+    const primaryObjectives = this.objectives.filter(o => o.isPrimary);
+    const allPrimariesSatisfied =
+      allPrimariesDone &&
+      primaryObjectives.length > 0 &&
+      primaryObjectives.every(o => {
+        if (o.isFailed) return false;
+        if (o.isCompleted) return true;
+        return (
+          o.type === 'protect_entity' ||
+          o.id === 'defend_megaron' ||
+          o.id === 'keep_acropolis_alive' ||
+          o.id === 'keep_foundry_alive' ||
+          o.id === 'keep_barracks_alive' ||
+          o.id === 'keep_stables_alive'
+        );
+      });
+
+    if (allPrimariesSatisfied) {
       const defendPrimaryObj = this.objectives.find(o => (o.id === 'defend_megaron' || (o.type === 'protect_entity' && o.targetId === 'acropolis')) && o.isPrimary);
       if (defendPrimaryObj && !defendPrimaryObj.isFailed) {
         defendPrimaryObj.isCompleted = true;
@@ -502,5 +550,47 @@ export class ObjectiveManager {
       stats: this.stats,
       objectives: this.objectives
     });
+  }
+
+  public exportSnapshot(): ObjectiveManagerSnapshot {
+    return {
+      objectives: this.objectives.map(o => ({ ...o })),
+      stats: { ...this.stats },
+      isGameOver: this.isGameOver,
+      hadFoundryAtStart: this.hadFoundryAtStart,
+      hadBarracksAtStart: this.hadBarracksAtStart,
+      hadStablesAtStart: this.hadStablesAtStart,
+      hadAmbushCampAtStart: this.hadAmbushCampAtStart,
+      warlordSlain: this.warlordSlain,
+      totalWaves: this.totalWaves,
+      unitsTrainedCount: Array.from(this.unitsTrainedCount.entries())
+    };
+  }
+
+  public restoreSnapshot(snap: ObjectiveManagerSnapshot): void {
+    this.objectives = (snap.objectives || []).map(o => ({ ...o }));
+    this.stats = {
+      elapsedSeconds: snap.stats?.elapsedSeconds ?? 0,
+      tinHarvested: snap.stats?.tinHarvested ?? 0,
+      enemiesSlain: snap.stats?.enemiesSlain ?? 0,
+      friendlyCasualties: snap.stats?.friendlyCasualties ?? 0,
+      buildingsErected: snap.stats?.buildingsErected ?? 0
+    };
+    this.isGameOver = Boolean(snap.isGameOver);
+    this.hadFoundryAtStart = Boolean(snap.hadFoundryAtStart);
+    this.hadBarracksAtStart = Boolean(snap.hadBarracksAtStart);
+    this.hadStablesAtStart = Boolean(snap.hadStablesAtStart);
+    this.hadAmbushCampAtStart = Boolean(snap.hadAmbushCampAtStart);
+    this.warlordSlain = Boolean(snap.warlordSlain);
+    this.totalWaves = snap.totalWaves ?? this.totalWaves;
+
+    this.unitsTrainedCount.clear();
+    if (Array.isArray(snap.unitsTrainedCount)) {
+      for (const [defId, count] of snap.unitsTrainedCount) {
+        this.unitsTrainedCount.set(defId, count);
+      }
+    }
+
+    EventBus.get().emit('objectives:updated', this.objectives);
   }
 }

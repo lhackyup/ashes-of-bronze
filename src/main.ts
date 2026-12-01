@@ -14,6 +14,7 @@ import { HUDController } from './ui/HUDController.ts';
 import { UnitEntity } from './entities/UnitEntity.ts';
 import { BuildingEntity } from './entities/BuildingEntity.ts';
 import { TILE_SIZE } from './data/terrain.ts';
+import { GridCoord } from './data/types.ts';
 import { BUILDINGS } from './data/buildings.ts';
 import { UNITS } from './data/units.ts';
 import { EventBus } from './core/EventBus.ts';
@@ -29,7 +30,13 @@ import { SettingsModal } from './ui/SettingsModal.ts';
 import { NarrativeInterludeModal } from './ui/NarrativeInterludeModal.ts';
 import { PrologueModal } from './ui/PrologueModal.ts';
 import { EpilogueModal } from './ui/EpilogueModal.ts';
-import { SaveManager } from './services/SaveManager.ts';
+import {
+  BATTLE_SNAPSHOT_SCHEMA_VERSION,
+  BattleSnapshot,
+  SaveManager,
+  SerializedBuilding,
+  SerializedUnit
+} from './services/SaveManager.ts';
 
 class GameApp {
   private canvas!: HTMLCanvasElement;
@@ -44,6 +51,7 @@ class GameApp {
   private combat!: CombatSystem;
   private tacticalDirector!: TacticalDirector;
   private wildlifeDirector: WildlifeDirector | null = null;
+  private unsubscribeLionSlain: (() => void) | null = null;
   private hud!: HUDController;
   private currentScenario: any = null;
 
@@ -150,23 +158,7 @@ class GameApp {
     );
 
     // Setup map terrain depending on scenario biome
-    if (scenario.id === 'scenario_10_the_iron_dawn') {
-      this.setupIronDawnMap(mapW, mapH);
-    } else if (scenario.id === 'scenario_07_into_stone_gorges' || scenario.map.biome === 'taurus_mountains') {
-      this.setupStoneGorgesMap(mapW, mapH);
-    } else if (scenario.id === 'scenario_06_war_of_rags' || scenario.map.biome === 'orontes_borderlands') {
-      this.setupOrontesBorderlandsMap(mapW, mapH);
-    } else if (scenario.id === 'scenario_05_silence_great_kings' || scenario.map.biome === 'cyclopean_ruins') {
-      this.setupUgaritRuinsMap(mapW, mapH);
-    } else if (scenario.id === 'scenario_04_siege_kadesh_sea' || scenario.map.biome === 'kadesh_night_siege') {
-      this.setupNightSiegeMap(mapW, mapH);
-    } else if (scenario.id === 'scenario_03_gate_of_cedars' || scenario.map.biome === 'lebanon_cedar_pass') {
-      this.setupCedarPassMap(mapW, mapH);
-    } else if (scenario.id === 'scenario_02_last_cargo_alashiya' || scenario.map.biome === 'shallows_of_ugarit') {
-      this.setupUgaritShallowsMap(mapW, mapH);
-    } else {
-      this.setupLevantineMap(mapW, mapH);
-    }
+    this.setupScenarioTerrain(scenario, mapW, mapH);
 
     // Position starting buildings and units
     const pStart = scenario.player.startPosition;
@@ -818,23 +810,34 @@ class GameApp {
       this.spawnUnit('skirmisher', 'player', (pStart.tx - 4) * TILE_SIZE + 24, (pStart.ty + 4) * TILE_SIZE + 24);
     }
 
+    // Clean up any previous lion trophy listener before initializing wildlife
+    if (this.unsubscribeLionSlain) {
+      this.unsubscribeLionSlain();
+      this.unsubscribeLionSlain = null;
+    }
+
     // Initialize Wildlife Director & Lion's Rocky Den (placed in rugged periphery)
-    // ONLY initialize in Scenario 2 (Shallows of Ugarit); Scenario 1 is strictly about the coastal redoubt without wildlife
-    if (scenario.id === 'scenario_02_last_cargo_alashiya') {
-      const denTx = 36;
-      const denTy = 8;
-      this.wildlifeDirector = new WildlifeDirector(denTx, denTy);
+    const lionDenPositions: Record<string, { tx: number; ty: number }> = {
+      scenario_02_last_cargo_alashiya: { tx: 36, ty: 8 },
+      scenario_03_gate_of_cedars: { tx: 32, ty: 38 },
+      scenario_05_silence_great_kings: { tx: 43, ty: 13 },
+      scenario_08_secret_black_blade: { tx: 28, ty: 36 }
+    };
+
+    const denPos = lionDenPositions[scenario.id];
+    if (denPos) {
+      this.wildlifeDirector = new WildlifeDirector(denPos.tx, denPos.ty);
       this.wildlifeDirector.initDen((defId, owner, tx, ty) => this.spawnBuilding(defId, owner, tx, ty, true));
 
       // Listen for lion slain trophy reward
-      EventBus.get().on('wildlife:lion_slain', (data: { grainReward: number }) => {
+      this.unsubscribeLionSlain = EventBus.get().on('wildlife:lion_slain', (data: { grainReward: number }) => {
         this.economy.resources.grain = (this.economy.resources.grain || 0) + data.grainReward;
         EventBus.get().emit('economy:changed', this.economy.resources);
         EventBus.get().emit('fx:floating_text', {
           text: `+${data.grainReward} GRAIN (LION TROPHY)!`,
           color: '#2de0a5',
-          x: ((this.wildlifeDirector?.denTx || 36) + 1) * TILE_SIZE,
-          y: ((this.wildlifeDirector?.denTy || 8) + 1) * TILE_SIZE - 20
+          x: ((this.wildlifeDirector?.denTx ?? denPos.tx) + 1) * TILE_SIZE,
+          y: ((this.wildlifeDirector?.denTy ?? denPos.ty) + 1) * TILE_SIZE - 20
         });
       });
     } else {
@@ -950,7 +953,14 @@ class GameApp {
 
     this.narrativeInterludeModal = new NarrativeInterludeModal();
     this.narrativeInterludeModal.onProceedToNext = (nextScenarioId: string) => {
-      SaveManager.get().setCurrentScenarioId(nextScenarioId);
+      const save = SaveManager.get();
+      if (!save.isScenarioUnlocked(nextScenarioId)) {
+        console.warn(`Cannot proceed to locked scenario: ${nextScenarioId}`);
+        this.closeAllModals();
+        this.campaignMapModal.show();
+        return;
+      }
+      save.setCurrentScenarioId(nextScenarioId);
       window.location.reload();
     };
     this.narrativeInterludeModal.onOpenMap = () => {
@@ -965,13 +975,20 @@ class GameApp {
     this.debriefingModal = new DebriefingModal(
       () => window.location.reload(),
       (fromScenarioId: string, nextScenarioId: string) => {
+        const save = SaveManager.get();
+        if (!save.isScenarioCompleted(fromScenarioId)) {
+          console.warn(`Cannot advance: ${fromScenarioId} was not completed.`);
+          return;
+        }
         this.closeAllModals();
-        if (nextScenarioId) {
+        if (nextScenarioId && save.isScenarioUnlocked(nextScenarioId)) {
           this.narrativeInterludeModal.show(fromScenarioId, nextScenarioId);
         } else {
-          // Completed current act / last scenario
-          this.narrativeInterludeModal.show(fromScenarioId, 'scenario_06_war_of_rags');
+          this.campaignMapModal.show();
         }
+      },
+      () => {
+        this.loadBattleFromSlot();
       }
     );
 
@@ -1014,6 +1031,9 @@ class GameApp {
     };
 
     // Title Screen button actions
+    this.titleScreen.onResumeSavedBattle = () => {
+      this.loadBattleFromSlot();
+    };
     this.titleScreen.onContinue = () => {
       this.closeAllModals();
       const save = SaveManager.get();
@@ -1050,14 +1070,20 @@ class GameApp {
     // Strategic Map actions
     this.campaignMapModal.onSelectScenario = (scenarioId: string) => {
       const save = SaveManager.get();
-      if (!save.isScenarioUnlocked(scenarioId) && !save.isScenarioCompleted(scenarioId)) {
+      if (!save.isScenarioUnlocked(scenarioId)) {
         console.warn(`Scenario ${scenarioId} is locked. Complete previous scenario first.`);
         return;
       }
-      save.setCurrentScenarioId(scenarioId);
-      window.location.reload();
+      if (save.setCurrentScenarioId(scenarioId)) {
+        window.location.reload();
+      }
     };
     this.campaignMapModal.onShowInterlude = (fromScenarioId: string, toScenarioId: string) => {
+      const save = SaveManager.get();
+      if (!save.isScenarioUnlocked(toScenarioId)) {
+        console.warn(`Interlude to ${toScenarioId} is locked. Complete previous scenario first.`);
+        return;
+      }
       this.closeAllModals();
       this.narrativeInterludeModal.show(fromScenarioId, toScenarioId);
     };
@@ -1111,6 +1137,18 @@ class GameApp {
     };
     this.settingsModal.onRestartScenario = () => {
       window.location.reload();
+    };
+    this.settingsModal.onSaveBattle = () => {
+      return this.saveBattleToSlot();
+    };
+    this.settingsModal.onLoadBattle = () => {
+      this.loadBattleFromSlot();
+    };
+    this.settingsModal.onExportSave = () => {
+      this.exportSaveToFile();
+    };
+    this.settingsModal.onImportSave = (jsonText: string) => {
+      this.importSaveFromFile(jsonText);
     };
     this.settingsModal.onOpenCouncil = () => {
       this.closeAllModals();
@@ -1242,6 +1280,11 @@ class GameApp {
     // Wire Victory / Defeat events
     EventBus.get().on('scenario:victory', (data: any) => {
       this.isGamePaused = true;
+      // Clear quick-save slot if it belonged to this newly completed scenario
+      const existingBattle = SaveManager.get().getBattleSnapshot();
+      if (existingBattle && existingBattle.scenarioId === scenario.id) {
+        SaveManager.get().clearBattleSnapshot();
+      }
       if (scenario.id === 'scenario_10_the_iron_dawn') {
         SaveManager.get().markScenarioCompleted(scenario.id, null, {
           scenarioId: scenario.id,
@@ -1263,19 +1306,336 @@ class GameApp {
 
     this.setupInputHandlers();
 
-    // Show initial Title Screen on startup
-    this.isGamePaused = true;
-    this.titleScreen.show();
+    // Check if an autoloaded saved battle was requested (e.g. Resume Saved Battle or cross-scenario Load/Import)
+    const shouldAutoloadBattle = SaveManager.get().consumeAutoloadBattleRequest();
+    const pendingSnapshot = shouldAutoloadBattle ? SaveManager.get().getBattleSnapshot() : null;
+    if (pendingSnapshot && pendingSnapshot.scenarioId === scenario.id) {
+      this.restoreBattleSnapshot(pendingSnapshot);
+    } else {
+      // Show initial Title Screen on startup
+      this.isGamePaused = true;
+      this.titleScreen.show();
 
-    // Send initial narrative advisor briefing
-    EventBus.get().emit('advisor:message', {
-      speaker: 'burna_khabir',
-      text: scenario.narrative.dialogues[0].message,
-      isAlert: false
-    });
+      // Send initial narrative advisor briefing
+      EventBus.get().emit('advisor:message', {
+        speaker: 'burna_khabir',
+        text: scenario.narrative.dialogues[0].message,
+        isAlert: false
+      });
+    }
 
     // Start game loop
     requestAnimationFrame((t) => this.gameLoop(t));
+  }
+
+  private setupScenarioTerrain(scenario: any, mapW: number, mapH: number): void {
+    if (scenario.id === 'scenario_10_the_iron_dawn') {
+      this.setupIronDawnMap(mapW, mapH);
+    } else if (scenario.id === 'scenario_07_into_stone_gorges' || scenario.map.biome === 'taurus_mountains') {
+      this.setupStoneGorgesMap(mapW, mapH);
+    } else if (scenario.id === 'scenario_06_war_of_rags' || scenario.map.biome === 'orontes_borderlands') {
+      this.setupOrontesBorderlandsMap(mapW, mapH);
+    } else if (scenario.id === 'scenario_05_silence_great_kings' || scenario.map.biome === 'cyclopean_ruins') {
+      this.setupUgaritRuinsMap(mapW, mapH);
+    } else if (scenario.id === 'scenario_04_siege_kadesh_sea' || scenario.map.biome === 'kadesh_night_siege') {
+      this.setupNightSiegeMap(mapW, mapH);
+    } else if (scenario.id === 'scenario_03_gate_of_cedars' || scenario.map.biome === 'lebanon_cedar_pass') {
+      this.setupCedarPassMap(mapW, mapH);
+    } else if (scenario.id === 'scenario_02_last_cargo_alashiya' || scenario.map.biome === 'shallows_of_ugarit') {
+      this.setupUgaritShallowsMap(mapW, mapH);
+    } else {
+      this.setupLevantineMap(mapW, mapH);
+    }
+  }
+
+  private captureBattleSnapshot(): BattleSnapshot {
+    const serializedBuildings: SerializedBuilding[] = this.buildings
+      .filter(b => b.hp > 0 || b.def.indestructible || b.defId === 'lion_den')
+      .map(b => ({
+        id: b.id,
+        defId: b.defId,
+        owner: b.owner,
+        tx: b.tx,
+        ty: b.ty,
+        hp: b.hp,
+        maxHp: b.maxHp,
+        hasFoundation: b.hasFoundation,
+        buildProgress: b.buildProgress,
+        attackCooldown: b.attackCooldown,
+        trainingQueue: b.trainingQueue.map(q => ({ ...q })),
+        isSpawnBlocked: b.isSpawnBlocked,
+        hasWarnedSpawnBlocked: b.hasWarnedSpawnBlocked,
+        customName: b.customName,
+        customDescription: b.customDescription
+      }));
+
+    const serializedUnits: SerializedUnit[] = this.units
+      .filter(u => u.hp > 0)
+      .map(u => ({
+        id: u.id,
+        defId: u.defId,
+        owner: u.owner,
+        x: u.x,
+        y: u.y,
+        hp: u.hp,
+        maxHp: u.maxHp,
+        state: u.state,
+        path: u.path.map(p => ({ ...p })),
+        targetEntityId: u.targetEntityId,
+        targetPosition: u.targetPosition ? { ...u.targetPosition } : null,
+        targetMineCoord: u.targetMineCoord ? { ...u.targetMineCoord } : null,
+        currentCargoType: u.currentCargoType,
+        currentCargoAmount: u.currentCargoAmount,
+        lastHarvestCoord: u.lastHarvestCoord ? { ...u.lastHarvestCoord } : null,
+        lastCargoType: u.lastCargoType,
+        targetDropoffBuildingId: u.targetDropoffBuildingId,
+        isManualDropoffOrder: u.isManualDropoffOrder,
+        harvestCooldown: u.harvestCooldown,
+        harvestAnimationTimer: u.harvestAnimationTimer,
+        attackCooldown: u.attackCooldown,
+        isHalted: u.isHalted,
+        isAttackMove: u.isAttackMove
+      }));
+
+    return {
+      schemaVersion: BATTLE_SNAPSHOT_SCHEMA_VERSION,
+      savedAt: new Date().toISOString(),
+      scenarioId: this.currentScenario.id,
+      scenarioTitle: this.currentScenario.title,
+      elapsedSeconds: this.objectiveManager?.stats?.elapsedSeconds ?? 0,
+      nextEntityId: this.nextEntityId,
+      hasWarnedWatchtower: this.hasWarnedWatchtower,
+      camera: {
+        x: this.camera.x,
+        y: this.camera.y,
+        zoom: this.camera.zoom
+      },
+      resources: { ...this.economy.resources },
+      fogState: this.fogRenderer.serializeState(),
+      veinReserves: this.tileRenderer.exportVeins(),
+      decorations: this.decorations.map(d => ({ ...d })),
+      buildings: serializedBuildings,
+      units: serializedUnits,
+      tactical: this.tacticalDirector.exportSnapshot(),
+      wildlife: this.wildlifeDirector ? this.wildlifeDirector.exportSnapshot() : null,
+      objectives: this.objectiveManager.exportSnapshot()
+    };
+  }
+
+  private saveBattleToSlot(): boolean {
+    if (!this.hasGameStarted || this.objectiveManager?.isGameOver) {
+      return false;
+    }
+    const snapshot = this.captureBattleSnapshot();
+    const ok = SaveManager.get().saveBattleSnapshot(snapshot);
+    if (ok) {
+      EventBus.get().emit('audio:objective_complete');
+      EventBus.get().emit('advisor:message', {
+        speaker: 'burna_khabir',
+        text: `Battle chronicle inscribed! Progress in ${this.currentScenario.title} saved to your local slot.`,
+        isAlert: false
+      });
+    }
+    return ok;
+  }
+
+  private loadBattleFromSlot(): boolean {
+    const save = SaveManager.get();
+    const snapshot = save.getBattleSnapshot();
+    if (!snapshot) {
+      return false;
+    }
+    if (!save.isScenarioUnlocked(snapshot.scenarioId)) {
+      alert('This saved battle belongs to a scenario that is currently locked.');
+      return false;
+    }
+
+    if (snapshot.scenarioId === this.currentScenario?.id) {
+      this.restoreBattleSnapshot(snapshot);
+      return true;
+    }
+
+    // Different scenario: switch current scenario and reload with one-shot autoload flag
+    save.setCurrentScenarioId(snapshot.scenarioId);
+    save.requestAutoloadBattle();
+    window.location.reload();
+    return true;
+  }
+
+  private restoreBattleSnapshot(snapshot: BattleSnapshot): void {
+    const mapW = this.currentScenario.map.width;
+    const mapH = this.currentScenario.map.height;
+
+    // 1. Rebuild deterministic base terrain & grid graph
+    this.gridGraph.reset();
+    this.setupScenarioTerrain(this.currentScenario, mapW, mapH);
+
+    // 2. Restore exact remaining mineral veins and clear depleted ones
+    this.tileRenderer.restoreVeins(snapshot.veinReserves || [], this.gridGraph);
+
+    // 3. Restore trees, stumps, and boulders
+    this.decorations = (snapshot.decorations || []).map(d => ({ ...d }));
+
+    // 4. Restore buildings and rebuild grid occupancy / foundations
+    this.buildings = [];
+    for (const sb of snapshot.buildings) {
+      const b = new BuildingEntity(sb.id, sb.defId, sb.owner, sb.tx, sb.ty, sb.hasFoundation, true);
+      b.hp = sb.hp;
+      b.maxHp = sb.maxHp;
+      b.buildProgress = sb.buildProgress;
+      b.attackCooldown = sb.attackCooldown;
+      b.trainingQueue = (sb.trainingQueue || []).map(q => ({ ...q }));
+      b.isSpawnBlocked = Boolean(sb.isSpawnBlocked);
+      b.hasWarnedSpawnBlocked = Boolean(sb.hasWarnedSpawnBlocked);
+      b.customName = sb.customName;
+      b.customDescription = sb.customDescription;
+      this.buildings.push(b);
+
+      if (b.defId === 'cyclopean_slab') {
+        this.gridGraph.setFoundation(b.tx, b.ty, b.def.width, b.def.height, true);
+      } else {
+        this.gridGraph.setBuildingOccupied(b.tx, b.ty, b.def.width, b.def.height, true);
+        if (b.hasFoundation) {
+          this.gridGraph.setFoundation(b.tx, b.ty, b.def.width, b.def.height, true);
+        }
+      }
+    }
+
+    // 5. Restore units and their FSM state
+    this.units = [];
+    for (const su of snapshot.units) {
+      const u = new UnitEntity(su.id, su.defId, su.owner, su.x, su.y);
+      u.hp = su.hp;
+      u.maxHp = su.maxHp;
+      u.state = su.state;
+      u.path = (su.path || []).map(p => ({ ...p }));
+      u.targetEntityId = su.targetEntityId ?? null;
+      u.targetPosition = su.targetPosition ? { ...su.targetPosition } : null;
+      u.targetMineCoord = su.targetMineCoord ? { ...su.targetMineCoord } : null;
+      u.currentCargoType = su.currentCargoType ?? null;
+      u.currentCargoAmount = su.currentCargoAmount ?? 0;
+      u.lastHarvestCoord = su.lastHarvestCoord ? { ...su.lastHarvestCoord } : null;
+      u.lastCargoType = su.lastCargoType ?? null;
+      u.targetDropoffBuildingId = su.targetDropoffBuildingId ?? null;
+      u.isManualDropoffOrder = Boolean(su.isManualDropoffOrder);
+      u.harvestCooldown = su.harvestCooldown ?? 0;
+      u.harvestAnimationTimer = su.harvestAnimationTimer ?? 0;
+      u.attackCooldown = su.attackCooldown ?? 0;
+      u.isHalted = Boolean(su.isHalted);
+      u.isAttackMove = Boolean(su.isAttackMove);
+      this.units.push(u);
+    }
+
+    // 6. Clear selections & transient visual FX
+    this.selectedUnits = [];
+    this.selectedBuilding = null;
+    this.selectedVein = null;
+    this.buildingToPlace = null;
+    this.activeUnitCommand = 'move';
+    this.isCommandManuallyArmed = false;
+    this.combat.projectiles = [];
+    this.floatingTexts = [];
+    this.combatParticles = [];
+    this.fallenWarriors = [];
+
+    // 7. Restore entity counter & tutorial flags
+    let maxExistingId = snapshot.nextEntityId || 1;
+    for (const b of this.buildings) if (b.id >= maxExistingId) maxExistingId = b.id + 1;
+    for (const u of this.units) if (u.id >= maxExistingId) maxExistingId = u.id + 1;
+    this.nextEntityId = maxExistingId;
+    this.hasWarnedWatchtower = Boolean(snapshot.hasWarnedWatchtower);
+
+    // 8. Restore economy resources, storage capacity, and supply
+    this.economy.resources = { ...snapshot.resources };
+    this.economy.updateStorageCapacity(this.buildings);
+    let totalCap = 10;
+    let used = 0;
+    for (const b of this.buildings) {
+      if (b.owner === 'player' && b.buildProgress >= 1.0 && b.def.supplyProvided) {
+        totalCap += b.def.supplyProvided;
+      }
+      if (b.owner === 'player') {
+        for (const item of b.trainingQueue) {
+          used += UNITS[item.unitDefId]?.supplyCost || 0;
+        }
+      }
+    }
+    for (const u of this.units) {
+      if (u.owner === 'player') used += u.def.supplyCost;
+    }
+    this.economy.updateSupply(totalCap, used);
+    EventBus.get().emit('economy:changed', this.economy.resources);
+    EventBus.get().emit('economy:storage_changed', this.economy.storageMax);
+
+    // 9. Restore Fog of War, Tactical Director, Wildlife Director, and Objectives
+    this.fogRenderer.restoreState(snapshot.fogState);
+    this.tacticalDirector.restoreSnapshot(snapshot.tactical);
+    if (this.wildlifeDirector && snapshot.wildlife) {
+      this.wildlifeDirector.restoreSnapshot(snapshot.wildlife, this.units, this.buildings);
+    }
+    this.objectiveManager.restoreSnapshot(snapshot.objectives);
+
+    // 10. Restore Camera
+    this.camera.zoom = snapshot.camera?.zoom ?? 0.85;
+    this.camera.x = snapshot.camera?.x ?? 0;
+    this.camera.y = snapshot.camera?.y ?? 0;
+    this.camera.clamp();
+
+    // 11. Refresh visuals & resume battle immediately
+    this.closeAllModals();
+    if (this.debriefingModal) this.debriefingModal.hide();
+    this.hasGameStarted = true;
+    this.isGamePaused = false;
+    this.updateFogOfWar();
+    this.refreshHUDSelection();
+    this.audio.startBGM();
+    EventBus.get().emit('audio:command');
+    EventBus.get().emit('advisor:message', {
+      speaker: 'burna_khabir',
+      text: `Chronicle restored! Resuming command of ${this.currentScenario.title}.`,
+      isAlert: false
+    });
+  }
+
+  private exportSaveToFile(): void {
+    const save = SaveManager.get();
+    // If actively in a non-finished battle, export live state; otherwise export stored quick-save slot
+    const liveBattle = (this.hasGameStarted && !this.objectiveManager?.isGameOver)
+      ? this.captureBattleSnapshot()
+      : undefined;
+    const payload = save.buildExportedSaveFile(liveBattle);
+
+    const now = new Date();
+    const pad = (n: number) => String(n).padStart(2, '0');
+    const stamp = `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}-${pad(now.getHours())}${pad(now.getMinutes())}`;
+    const filename = `ashes-of-bronze-save-${stamp}.json`;
+
+    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = filename;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL(url);
+
+    EventBus.get().emit('audio:objective_complete');
+  }
+
+  private importSaveFromFile(jsonText: string): void {
+    const save = SaveManager.get();
+    const result = save.importSaveFileJson(jsonText);
+    if (!result.ok) {
+      alert(`Failed to import save file: ${result.error}`);
+      return;
+    }
+
+    if (result.hasBattle && result.scenarioId) {
+      this.loadBattleFromSlot();
+    } else {
+      window.location.reload();
+    }
   }
 
   private resizeCanvas(): void {
@@ -2220,14 +2580,145 @@ class GameApp {
     return u;
   }
 
+  private isSpawnTileClearOfBuildingsAndObstacles(tx: number, ty: number): boolean {
+    if (tx < 6 || !this.gridGraph.isInBounds(tx, ty)) return false;
+    if (this.gridGraph.isBuildingOccupied(tx, ty)) return false;
+    if (!this.gridGraph.isWalkable(tx, ty)) return false;
+
+    // Defensive check against live buildings array (excluding walkable cyclopean_slab)
+    for (const other of this.buildings) {
+      if (other.hp <= 0 || other.defId === 'cyclopean_slab') continue;
+      if (
+        tx >= other.tx &&
+        tx < other.tx + other.def.width &&
+        ty >= other.ty &&
+        ty < other.ty + other.def.height
+      ) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  private isTileOccupiedByUnit(tx: number, ty: number): boolean {
+    return this.units.some(
+      un => un.hp > 0 && Math.floor(un.x / TILE_SIZE) === tx && Math.floor(un.y / TILE_SIZE) === ty
+    );
+  }
+
+  private getBuildingCardinalPerimeter(b: BuildingEntity): GridCoord[] {
+    const tiles: GridCoord[] = [];
+    const w = b.def.width;
+    const h = b.def.height;
+    const centerDx = Math.floor(w / 2);
+
+    const pushHorizontalEdge = (y: number) => {
+      const seen = new Set<number>();
+      for (let offset = 0; offset < w; offset++) {
+        for (const sign of offset === 0 ? [0] : [-1, 1]) {
+          const dx = centerDx + sign * offset;
+          if (dx >= 0 && dx < w && !seen.has(dx)) {
+            seen.add(dx);
+            tiles.push({ tx: b.tx + dx, ty: y });
+          }
+        }
+      }
+    };
+
+    // 1. South edge (preferred spawn front, center outward)
+    pushHorizontalEdge(b.ty + h);
+
+    // 2. East edge (bottom to top)
+    for (let dy = h - 1; dy >= 0; dy--) {
+      tiles.push({ tx: b.tx + w, ty: b.ty + dy });
+    }
+
+    // 3. West edge (bottom to top)
+    for (let dy = h - 1; dy >= 0; dy--) {
+      tiles.push({ tx: b.tx - 1, ty: b.ty + dy });
+    }
+
+    // 4. North edge (center outward)
+    pushHorizontalEdge(b.ty - 1);
+
+    return tiles;
+  }
+
+  private findSpawnTileForBuilding(b: BuildingEntity): GridCoord | null {
+    const perimeter = this.getBuildingCardinalPerimeter(b);
+    const openExits: GridCoord[] = [];
+
+    for (const tile of perimeter) {
+      if (this.isSpawnTileClearOfBuildingsAndObstacles(tile.tx, tile.ty)) {
+        if (!this.isTileOccupiedByUnit(tile.tx, tile.ty)) {
+          return tile;
+        }
+        openExits.push(tile);
+      }
+    }
+
+    // All cardinal sides around the building are blocked by buildings/obstacles
+    if (openExits.length === 0) {
+      return null;
+    }
+
+    // All immediate exits have units standing on them:
+    // BFS outward through walkable tiles only (never jumping over walls/buildings)
+    const maxDepth = 4;
+    const visited = new Set<number>();
+    const queue: Array<{ tx: number; ty: number; depth: number }> = [];
+
+    for (const exit of openExits) {
+      const key = exit.ty * this.gridGraph.width + exit.tx;
+      if (!visited.has(key)) {
+        visited.add(key);
+        queue.push({ tx: exit.tx, ty: exit.ty, depth: 0 });
+      }
+    }
+
+    let head = 0;
+    while (head < queue.length) {
+      const cur = queue[head++];
+      if (cur.depth >= maxDepth) continue;
+
+      const neighbors = this.gridGraph.getNeighbors(cur.tx, cur.ty, true);
+      for (const n of neighbors) {
+        const key = n.ty * this.gridGraph.width + n.tx;
+        if (visited.has(key)) continue;
+        visited.add(key);
+
+        if (!this.isSpawnTileClearOfBuildingsAndObstacles(n.tx, n.ty)) continue;
+
+        if (!this.isTileOccupiedByUnit(n.tx, n.ty)) {
+          return { tx: n.tx, ty: n.ty };
+        }
+
+        queue.push({ tx: n.tx, ty: n.ty, depth: cur.depth + 1 });
+      }
+    }
+
+    return null;
+  }
+
   private trainUnit(unitDefId: string): void {
     const def = UNITS[unitDefId];
     if (!def) return;
 
-    // Individua la struttura di addestramento
-    const trainer = (this.selectedBuilding && this.selectedBuilding.owner === 'player' && this.selectedBuilding.buildProgress >= 1.0 && this.selectedBuilding.def.producesUnits?.includes(unitDefId))
-      ? this.selectedBuilding
-      : this.buildings.find(b => b.owner === 'player' && b.buildProgress >= 1.0 && b.def.producesUnits?.includes(unitDefId));
+    // Locate the training structure
+    let trainer: BuildingEntity | undefined;
+    if (
+      this.selectedBuilding &&
+      this.selectedBuilding.owner === 'player' &&
+      this.selectedBuilding.buildProgress >= 1.0 &&
+      this.selectedBuilding.def.producesUnits?.includes(unitDefId)
+    ) {
+      trainer = this.selectedBuilding;
+    } else {
+      const candidates = this.buildings.filter(
+        b => b.owner === 'player' && b.buildProgress >= 1.0 && b.def.producesUnits?.includes(unitDefId)
+      );
+      trainer = candidates.find(b => !b.isSpawnBlocked && this.findSpawnTileForBuilding(b) !== null) || candidates[0];
+    }
 
     if (!trainer) {
       EventBus.get().emit('advisor:message', {
@@ -2235,6 +2726,26 @@ class GameApp {
         text: `Construct and select a completed military structure to train ${def.name}.`,
         isAlert: true
       });
+      return;
+    }
+
+    const hasFreeSpawn = this.findSpawnTileForBuilding(trainer) !== null;
+    trainer.isSpawnBlocked = !hasFreeSpawn;
+    if (!hasFreeSpawn) {
+      EventBus.get().emit('advisor:message', {
+        speaker: 'tarkhunta',
+        text: `${trainer.def.name} is completely surrounded! Clear space around the structure before training more units.`,
+        isAlert: true
+      });
+      EventBus.get().emit('fx:floating_text', {
+        text: 'EXIT BLOCKED!',
+        color: '#f87171',
+        x: trainer.centerX,
+        y: trainer.centerY - 24
+      });
+      if (this.selectedBuilding === trainer) {
+        this.refreshHUDSelection();
+      }
       return;
     }
 
@@ -2325,6 +2836,15 @@ class GameApp {
 
   private refreshHUDSelection(): void {
     if (!this.hud) return;
+    if (
+      this.selectedBuilding &&
+      this.selectedBuilding.buildProgress >= 1.0 &&
+      this.selectedBuilding.def.producesUnits &&
+      this.selectedBuilding.def.producesUnits.length > 0 &&
+      this.gridGraph
+    ) {
+      this.selectedBuilding.isSpawnBlocked = this.findSpawnTileForBuilding(this.selectedBuilding) === null;
+    }
     this.hud.updateSelection(
       this.selectedUnits,
       this.selectedBuilding,
@@ -2349,6 +2869,9 @@ class GameApp {
     window.addEventListener('keydown', (e) => {
       this.keysDown.add(e.code);
       if (e.code === 'Escape') {
+        if (this.objectiveManager?.isGameOver) {
+          return;
+        }
         // If an overlay modal is open, Escape closes it and resumes
         this.closeAllModals();
         this.isGamePaused = !this.isGamePaused;
@@ -2720,12 +3243,27 @@ class GameApp {
        (Math.floor(u.x / TILE_SIZE) === clickTx && Math.floor(u.y / TILE_SIZE) === clickTy))
     );
 
-    // Check if clicking on an enemy building
+    // Check if clicking on an enemy building (exclude indestructible natural landmarks like lion_den)
     const targetEnemyBuilding = this.buildings.find(
-      b => b.owner !== 'player' && b.hp > 0 &&
+      b => b.owner !== 'player' && b.owner !== 'neutral' && !b.def.indestructible && b.defId !== 'lion_den' && b.hp > 0 &&
       clickTx >= b.tx && clickTx < b.tx + b.def.width &&
       clickTy >= b.ty && clickTy < b.ty + b.def.height
     );
+
+    // Check if player clicked on an indestructible natural cavern (e.g., lion_den)
+    const clickedIndestructible = !targetEnemyUnit && !targetEnemyBuilding && this.buildings.find(
+      b => (b.def.indestructible || b.defId === 'lion_den') &&
+      clickTx >= b.tx && clickTx < b.tx + b.def.width &&
+      clickTy >= b.ty && clickTy < b.ty + b.def.height
+    );
+    if (clickedIndestructible) {
+      EventBus.get().emit('fx:floating_text', {
+        text: 'INDESTRUCTIBLE CAVERN — SLAY THE LION!',
+        color: '#94a3b8',
+        x: clickedIndestructible.centerX,
+        y: clickedIndestructible.centerY - 24
+      });
+    }
 
     let targetTx = clickTx;
     let targetTy = clickTy;
@@ -3072,7 +3610,7 @@ class GameApp {
     // Update buildings (construction progression & destruction)
     for (let i = this.buildings.length - 1; i >= 0; i--) {
       const b = this.buildings[i];
-      if (b.hp <= 0) {
+      if (!b.def.indestructible && b.defId !== 'lion_den' && b.hp <= 0) {
         if (b.owner === 'sea_peoples' && (b.defId === 'sea_camp' || b.defId === 'barracks')) {
           if (this.currentScenario?.id === 'scenario_05_silence_great_kings') {
             this.economy.resources.tin = (this.economy.resources.tin || 0) + 80;
@@ -3140,48 +3678,65 @@ class GameApp {
         } else if (b === this.selectedBuilding) {
           this.refreshHUDSelection();
         }
-      } else if (b.trainingQueue.length > 0) {
-        // Progress active unit training queue in completed military structures
-        const trainedId = b.updateTraining(dt);
-        if (trainedId) {
-          const uDef = UNITS[trainedId];
-          let spawnTx = b.tx + Math.floor(b.def.width / 2);
-          let spawnTy = b.ty + b.def.height;
+      } else if (b.def.producesUnits && b.def.producesUnits.length > 0) {
+        const wasBlocked = b.isSpawnBlocked;
+        const spawnTile = this.findSpawnTileForBuilding(b);
+        b.isSpawnBlocked = spawnTile === null;
 
-          // Ensure spawn tile is not occupied; if occupied, find nearest free adjacent tile
-          if (this.units.some(un => un.hp > 0 && Math.floor(un.x / TILE_SIZE) === spawnTx && Math.floor(un.y / TILE_SIZE) === spawnTy)) {
-            findFreeTile: for (let r = 1; r <= 3; r++) {
-              for (let dy = -r; dy <= b.def.height + r; dy++) {
-                for (let dx = -r; dx <= b.def.width + r; dx++) {
-                  const cx = b.tx + dx;
-                  const cy = b.ty + dy;
-                  if (cx >= 6 && this.gridGraph.isInBounds(cx, cy) && this.gridGraph.isWalkable(cx, cy)) {
-                    if (!this.units.some(un => un.hp > 0 && Math.floor(un.x / TILE_SIZE) === cx && Math.floor(un.y / TILE_SIZE) === cy)) {
-                      spawnTx = cx;
-                      spawnTy = cy;
-                      break findFreeTile;
-                    }
-                  }
-                }
+        if (!b.isSpawnBlocked) {
+          b.hasWarnedSpawnBlocked = false;
+        }
+
+        if (b.trainingQueue.length > 0) {
+          // Progress active unit training queue in completed military structures
+          const prevItem = b.trainingQueue[0];
+          const prevPct = Math.max(0, Math.min(100, Math.floor((1 - prevItem.remainingTime / prevItem.totalTime) * 100)));
+          const trainedId = b.updateTraining(dt, spawnTile !== null);
+
+          if (trainedId && spawnTile) {
+            const uDef = UNITS[trainedId];
+            this.spawnUnit(trainedId, b.owner, spawnTile.tx * TILE_SIZE + 24, spawnTile.ty * TILE_SIZE + 24);
+            if (b.owner === 'player' && this.objectiveManager) {
+              this.objectiveManager.recordUnitTrained(trainedId);
+            }
+            EventBus.get().emit('audio:command');
+            EventBus.get().emit('fx:floating_text', {
+              text: `${uDef?.name.split(' ')[0].toUpperCase() || 'UNIT'} READY`,
+              color: '#4ade80',
+              x: spawnTile.tx * TILE_SIZE + 24,
+              y: spawnTile.ty * TILE_SIZE - 12
+            });
+            if (b === this.selectedBuilding) {
+              this.refreshHUDSelection();
+            }
+          } else {
+            const current = b.trainingQueue[0];
+            const curPct = current
+              ? Math.max(0, Math.min(100, Math.floor((1 - current.remainingTime / current.totalTime) * 100)))
+              : 0;
+            if (b.isSpawnBlocked && current && current.remainingTime <= 0 && !b.hasWarnedSpawnBlocked) {
+              b.hasWarnedSpawnBlocked = true;
+              if (b.owner === 'player') {
+                EventBus.get().emit('advisor:message', {
+                  speaker: 'tarkhunta',
+                  text: `${b.def.name} exit is completely blocked! Training halted at 100% until surrounding space is cleared.`,
+                  isAlert: true
+                });
+                EventBus.get().emit('fx:floating_text', {
+                  text: 'EXIT BLOCKED (100%)',
+                  color: '#f87171',
+                  x: b.centerX,
+                  y: b.centerY - 24
+                });
               }
+              if (b === this.selectedBuilding) {
+                this.refreshHUDSelection();
+              }
+            } else if (b === this.selectedBuilding && (wasBlocked !== b.isSpawnBlocked || curPct !== prevPct)) {
+              this.refreshHUDSelection();
             }
           }
-
-          this.spawnUnit(trainedId, b.owner, spawnTx * TILE_SIZE + 24, spawnTy * TILE_SIZE + 24);
-          if (b.owner === 'player' && this.objectiveManager) {
-            this.objectiveManager.recordUnitTrained(trainedId);
-          }
-          EventBus.get().emit('audio:command');
-          EventBus.get().emit('fx:floating_text', {
-            text: `${uDef?.name.split(' ')[0].toUpperCase() || 'UNIT'} READY`,
-            color: '#4ade80',
-            x: spawnTx * TILE_SIZE + 24,
-            y: spawnTy * TILE_SIZE - 12
-          });
-          if (b === this.selectedBuilding) {
-            this.refreshHUDSelection();
-          }
-        } else if (b === this.selectedBuilding) {
+        } else if (wasBlocked !== b.isSpawnBlocked && b === this.selectedBuilding) {
           this.refreshHUDSelection();
         }
       }
@@ -3925,13 +4480,14 @@ class GameApp {
     }
 
     // Selection border and HP bar
+    const isIndestructible = Boolean(b.def.indestructible || b.defId === 'lion_den');
     if (b.isSelected) {
-      ctx.strokeStyle = b.owner === 'player' ? '#4ade80' : '#f87171';
+      ctx.strokeStyle = b.owner === 'player' ? '#4ade80' : (isIndestructible || b.owner === 'neutral' ? '#94a3b8' : '#f87171');
       ctx.lineWidth = 2;
       ctx.strokeRect(drawX, drawY, bw, bh);
     }
 
-    if (b.isSelected || b.hp < b.maxHp) {
+    if (!isIndestructible && (b.isSelected || b.hp < b.maxHp)) {
       const hpPct = Math.max(0, b.hp / b.maxHp);
       ctx.fillStyle = '#1c0909';
       ctx.fillRect(drawX, drawY - 7, bw, 5);
@@ -3945,13 +4501,14 @@ class GameApp {
     if (b.buildProgress >= 1.0 && b.trainingQueue && b.trainingQueue.length > 0) {
       const current = b.trainingQueue[0];
       const trainPct = Math.max(0, Math.min(1, 1 - current.remainingTime / current.totalTime));
+      const isHaltedAt100 = b.isSpawnBlocked && current.remainingTime <= 0;
       const barY = (b.isSelected || b.hp < b.maxHp) ? drawY - 14 : drawY - 7;
       ctx.fillStyle = '#111827';
       ctx.fillRect(drawX, barY, bw, 4);
-      ctx.strokeStyle = '#38bdf8';
+      ctx.strokeStyle = isHaltedAt100 ? '#f87171' : '#38bdf8';
       ctx.lineWidth = 0.8;
       ctx.strokeRect(drawX, barY, bw, 4);
-      ctx.fillStyle = '#0284c7';
+      ctx.fillStyle = isHaltedAt100 ? '#ef4444' : '#0284c7';
       ctx.fillRect(drawX + 1, barY + 1, Math.max(0, (bw - 2) * trainPct), 2);
     }
   }

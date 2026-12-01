@@ -83,6 +83,50 @@ export class TileRenderer {
     return 'cliff';
   }
 
+  public exportVeins(): Array<{ tx: number; ty: number; current: number; max: number; type: 'copper' | 'tin' | 'stone' | 'iron' }> {
+    const list: Array<{ tx: number; ty: number; current: number; max: number; type: 'copper' | 'tin' | 'stone' | 'iron' }> = [];
+    for (const [key, res] of this.veinReserves.entries()) {
+      const [txStr, tyStr] = key.split(',');
+      const tx = Number(txStr);
+      const ty = Number(tyStr);
+      if (Number.isFinite(tx) && Number.isFinite(ty) && res.current > 0) {
+        list.push({ tx, ty, current: res.current, max: res.max, type: res.type });
+      }
+    }
+    return list;
+  }
+
+  public restoreVeins(
+    veins: Array<{ tx: number; ty: number; current: number; max: number; type: 'copper' | 'tin' | 'stone' | 'iron' }>,
+    graph: GridGraph
+  ): void {
+    // Clear any initial map veins so depleted veins become walkable plains
+    for (let ty = 0; ty < this.height; ty++) {
+      for (let tx = 0; tx < this.width; tx++) {
+        const idx = ty * this.width + tx;
+        if (this.mapTiles[idx].startsWith('vein_')) {
+          this.mapTiles[idx] = 'plain';
+          graph.setTileCost(tx, ty, 10);
+        }
+      }
+    }
+    this.veinReserves.clear();
+
+    // Restore active veins with exact remaining reserves
+    for (const v of veins) {
+      if (v.tx < 0 || v.tx >= this.width || v.ty < 0 || v.ty >= this.height) continue;
+      if (v.current <= 0) continue;
+      const terrainType = `vein_${v.type}` as TerrainType;
+      this.mapTiles[v.ty * this.width + v.tx] = terrainType;
+      this.veinReserves.set(`${v.tx},${v.ty}`, {
+        current: v.current,
+        max: v.max,
+        type: v.type
+      });
+      graph.setTileCost(v.tx, v.ty, 0);
+    }
+  }
+
   private initPatterns(): void {
     // 1. Organic Multi-Variant Biome Ground Tiles (4 variations per biome using hash2D)
     const biomePalettes = [

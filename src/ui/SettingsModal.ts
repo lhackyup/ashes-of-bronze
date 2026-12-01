@@ -9,6 +9,10 @@ export class SettingsModal {
 
   public onResume?: () => void;
   public onRestartScenario?: () => void;
+  public onSaveBattle?: () => boolean;
+  public onLoadBattle?: () => void;
+  public onExportSave?: () => void;
+  public onImportSave?: (jsonText: string) => void;
   public onOpenCouncil?: () => void;
   public onReturnToMap?: () => void;
   public onReturnToTitle?: () => void;
@@ -74,6 +78,17 @@ export class SettingsModal {
             <button id="pause-btn-resume" class="svga-btn" style="padding: 10px; font-size: 14px; font-weight: bold; background: linear-gradient(180deg, #6b4d24 0%, #3d2b14 100%); border-color: #ffd166; color: #fff8e8;">
               ▶ RESUME BATTLE
             </button>
+            <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 8px;">
+              <button id="pause-btn-save" class="svga-btn" style="padding: 8px; background: linear-gradient(180deg, #1f5c43 0%, #123828 100%); border-color: #2de0a5; color: #ecfdf5; font-weight: bold;">
+                💾 Save Battle
+              </button>
+              <button id="pause-btn-load" class="svga-btn" style="padding: 8px; background: linear-gradient(180deg, #2d4a6e 0%, #192b42 100%); border-color: #38bdf8; color: #f0f9ff; font-weight: bold;">
+                📂 Load Battle
+              </button>
+            </div>
+            <div id="pause-save-slot-status" style="font-size: 11px; color: #b5a691; text-align: center; padding: 3px 6px; background: rgba(18, 14, 10, 0.7); border: 1px solid #3d3227; border-radius: 3px;">
+              Local Save Slot: Empty
+            </div>
             <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 8px;">
               <button id="pause-btn-council" class="svga-btn" style="padding: 8px;">🏛 War Council Intel</button>
               <button id="pause-btn-restart" class="svga-btn" style="padding: 8px;">↻ Restart Scenario</button>
@@ -141,12 +156,26 @@ export class SettingsModal {
             </div>
           </div>
 
-          <!-- CAMPAIGN DATA RESET -->
-          <div style="border-top: 1px solid #3d3227; padding-top: 10px; display: flex; justify-content: space-between; align-items: center;">
-            <div style="font-size: 12px; color: #a89f91;">Reset all campaign progress:</div>
-            <button id="settings-btn-reset-save" class="svga-btn" style="padding: 4px 10px; font-size: 11px; color: #ef4444; border-color: #7f1d1d;">
-              Reset Save Data
-            </button>
+          <!-- SAVE FILE PORTABILITY & CAMPAIGN DATA -->
+          <div style="border-top: 1px solid #3d3227; padding-top: 10px; display: flex; flex-direction: column; gap: 10px;">
+            <div style="font-family: 'Cinzel', serif; font-size: 12px; font-weight: bold; color: #ffd166; border-bottom: 1px solid #3d3227; padding-bottom: 2px;">
+              SAVE FILE BACKUP (.JSON)
+            </div>
+            <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 8px;">
+              <button id="settings-btn-export-save" class="svga-btn" style="padding: 7px 10px; font-size: 12px;">
+                ⬇ Export Save File
+              </button>
+              <button id="settings-btn-import-save" class="svga-btn" style="padding: 7px 10px; font-size: 12px;">
+                ⬆ Import Save File
+              </button>
+              <input type="file" id="settings-import-file-input" accept=".json,application/json" style="display: none;" />
+            </div>
+            <div style="display: flex; justify-content: space-between; align-items: center; padding-top: 4px;">
+              <div style="font-size: 12px; color: #a89f91;">Reset all campaign & saved battle data:</div>
+              <button id="settings-btn-reset-save" class="svga-btn" style="padding: 4px 10px; font-size: 11px; color: #ef4444; border-color: #7f1d1d;">
+                Reset Save Data
+              </button>
+            </div>
           </div>
         </div>
       </div>
@@ -255,10 +284,57 @@ export class SettingsModal {
     // Reset button
     document.getElementById('settings-btn-reset-save')?.addEventListener('click', () => {
       EventBus.get().emit('audio:click');
-      if (confirm('Clear all campaign progress and unlocked chronicles?')) {
+      if (confirm('Clear all campaign progress, unlocked chronicles, and saved battle?')) {
         saveMgr.resetAllProgress();
+        this.refreshSaveSlotUI();
         alert('Campaign data reset.');
       }
+    });
+
+    // Save / Load Battle (localStorage single quick-save slot)
+    document.getElementById('pause-btn-save')?.addEventListener('click', () => {
+      EventBus.get().emit('audio:click');
+      if (this.onSaveBattle) {
+        const ok = this.onSaveBattle();
+        this.refreshSaveSlotUI(ok ? '✓ Battle saved to local slot!' : 'Unable to save right now.');
+      }
+    });
+
+    document.getElementById('pause-btn-load')?.addEventListener('click', () => {
+      if (!SaveManager.get().hasBattleSnapshot()) return;
+      EventBus.get().emit('audio:click');
+      if (confirm('Load saved battle? Unsaved progress in the current battle will be lost.')) {
+        this.hide();
+        if (this.onLoadBattle) this.onLoadBattle();
+      }
+    });
+
+    // Export / Import Save File (.json)
+    document.getElementById('settings-btn-export-save')?.addEventListener('click', () => {
+      EventBus.get().emit('audio:click');
+      if (this.onExportSave) this.onExportSave();
+    });
+
+    const fileInput = document.getElementById('settings-import-file-input') as HTMLInputElement | null;
+    document.getElementById('settings-btn-import-save')?.addEventListener('click', () => {
+      EventBus.get().emit('audio:click');
+      if (fileInput) {
+        fileInput.value = '';
+        fileInput.click();
+      }
+    });
+
+    fileInput?.addEventListener('change', () => {
+      const file = fileInput.files?.[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = () => {
+        const text = typeof reader.result === 'string' ? reader.result : '';
+        if (text && this.onImportSave) {
+          this.onImportSave(text);
+        }
+      };
+      reader.readAsText(file);
     });
 
     // In-game Pause menu actions
@@ -301,6 +377,41 @@ export class SettingsModal {
     });
   }
 
+  private refreshSaveSlotUI(flashMessage?: string): void {
+    const saveMgr = SaveManager.get();
+    const snap = saveMgr.getBattleSnapshot();
+    const hasValid = snap !== null && saveMgr.isScenarioUnlocked(snap.scenarioId);
+
+    const loadBtn = document.getElementById('pause-btn-load') as HTMLButtonElement | null;
+    const statusEl = document.getElementById('pause-save-slot-status');
+
+    if (loadBtn) {
+      loadBtn.disabled = !hasValid;
+      loadBtn.style.opacity = hasValid ? '1' : '0.45';
+      loadBtn.style.cursor = hasValid ? 'pointer' : 'not-allowed';
+    }
+
+    if (statusEl) {
+      if (flashMessage) {
+        statusEl.textContent = flashMessage;
+        statusEl.style.color = '#4ade80';
+      } else if (hasValid && snap) {
+        const mins = Math.floor((snap.elapsedSeconds || 0) / 60);
+        const secs = Math.floor((snap.elapsedSeconds || 0) % 60);
+        const timeStr = `${mins}:${secs < 10 ? '0' : ''}${secs}`;
+        const savedDate = new Date(snap.savedAt);
+        const clockStr = Number.isNaN(savedDate.getTime())
+          ? ''
+          : ` · Saved ${savedDate.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`;
+        statusEl.textContent = `Saved Slot: ${snap.scenarioTitle} (${timeStr})${clockStr}`;
+        statusEl.style.color = '#ffd166';
+      } else {
+        statusEl.textContent = 'Local Save Slot: Empty';
+        statusEl.style.color = '#a89f91';
+      }
+    }
+  }
+
   public show(isPauseMode: boolean = false): void {
     this.isPauseMode = isPauseMode;
     if (this.overlayEl) {
@@ -316,6 +427,7 @@ export class SettingsModal {
           title.textContent = 'SETTINGS & OPTIONS';
         }
       }
+      this.refreshSaveSlotUI();
       EventBus.get().emit('audio:select');
     }
   }

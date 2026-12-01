@@ -348,6 +348,12 @@ export class UnitFSM {
     } else {
       const targetB = buildings.find(b => b.id === u.targetEntityId);
       if (targetB) {
+        if (targetB.def.indestructible || targetB.defId === 'lion_den') {
+          u.targetEntityId = null;
+          u.state = 'IDLE';
+          u.path = [];
+          return;
+        }
         targetX = targetB.centerX;
         targetY = targetB.centerY;
         isBuilding = true;

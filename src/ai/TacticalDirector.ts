@@ -1,4 +1,5 @@
 import { ScenarioData, WaveDefinition, GridCoord } from '../data/types.ts';
+import type { TacticalDirectorSnapshot } from '../services/SaveManager.ts';
 import { UnitEntity } from '../entities/UnitEntity.ts';
 import { BuildingEntity } from '../entities/BuildingEntity.ts';
 import { GridGraph } from '../engine/pathfinding/GridGraph.ts';
@@ -797,6 +798,10 @@ export class TacticalDirector {
         }
       }
 
+      if (!graph.isInBounds(spawnTx, spawnTy) || !graph.isWalkable(spawnTx, spawnTy)) {
+        continue;
+      }
+
       const spawned = new UnitEntity(
         this.nextEntityId++,
         type,
@@ -843,5 +848,62 @@ export class TacticalDirector {
       }
     }
     return { tx: Math.max(0, Math.min(graph.width - 1, tx)), ty: Math.max(0, Math.min(graph.height - 1, ty)) };
+  }
+
+  public exportSnapshot(): TacticalDirectorSnapshot {
+    return {
+      waves: this.waves.map(w => ({
+        ...w,
+        units: w.units.map(u => ({ ...u }))
+      })),
+      elapsedTime: this.elapsedTime,
+      nextEntityId: this.nextEntityId,
+      landingShips: this.landingShips.map(s => ({
+        ...s,
+        pendingUnits: s.pendingUnits.map(p => ({ ...p }))
+      })),
+      totalShipsLanded: this.totalShipsLanded,
+      totalWavesSpawned: this.totalWavesSpawned,
+      totalWavesCount: this.totalWavesCount,
+      waveUnitIds: Array.from(this.waveUnitIds.entries()).map(([k, set]) => [k, Array.from(set)]),
+      waveRepelled: Array.from(this.waveRepelled),
+      campSpawnTimers: Array.from(this.campSpawnTimers.entries()),
+      forceFinalWave: this.forceFinalWave
+    };
+  }
+
+  public restoreSnapshot(snap: TacticalDirectorSnapshot): void {
+    this.waves = (snap.waves || []).map(w => ({
+      ...w,
+      units: (w.units || []).map(u => ({ ...u }))
+    }));
+    this.elapsedTime = snap.elapsedTime ?? 0;
+    this.nextEntityId = snap.nextEntityId ?? 10000;
+    this.landingShips = (snap.landingShips || []).map(s => ({
+      ...s,
+      pendingUnits: (s.pendingUnits || []).map(p => ({ ...p }))
+    }));
+    this.totalShipsLanded = snap.totalShipsLanded ?? 0;
+    this.totalWavesSpawned = snap.totalWavesSpawned ?? 0;
+    this.totalWavesCount = snap.totalWavesCount ?? this.totalWavesCount;
+
+    this.waveUnitIds.clear();
+    if (Array.isArray(snap.waveUnitIds)) {
+      for (const [k, ids] of snap.waveUnitIds) {
+        this.waveUnitIds.set(k, new Set(ids));
+      }
+    }
+
+    this.waveRepelled = new Set(Array.isArray(snap.waveRepelled) ? snap.waveRepelled : []);
+
+    this.campSpawnTimers.clear();
+    if (Array.isArray(snap.campSpawnTimers)) {
+      for (const [k, v] of snap.campSpawnTimers) {
+        this.campSpawnTimers.set(k, v);
+      }
+    }
+
+    this.forceFinalWave = Boolean(snap.forceFinalWave);
+    this.flowField.target = null;
   }
 }

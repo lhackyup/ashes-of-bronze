@@ -309,6 +309,9 @@ export class HUDController {
     const actionsBox = document.getElementById('inspector-actions');
     if (actionsBox) actionsBox.innerHTML = '';
     this.inspectorHpFillEl.style.backgroundColor = '';
+    if (this.inspectorHpFillEl.parentElement) {
+      this.inspectorHpFillEl.parentElement.style.display = '';
+    }
 
     // ==========================================
     // 1. INSPECTOR PANEL (Top info card)
@@ -356,11 +359,15 @@ export class HUDController {
         this.inspectorDescEl.textContent = `[Under Construction ${buildPct}%] Cedar frames lashed and cyclopean megaliths being placed.`;
       } else {
         this.inspectorDescEl.textContent = selectedBuilding.customDescription || selectedBuilding.def.description;
+        if (selectedBuilding.isSpawnBlocked) {
+          this.inspectorDescEl.textContent += '\n[EXIT BLOCKED - Clear surrounding space to deploy units]';
+        }
       }
       if (selectedBuilding.def.indestructible || selectedBuilding.defId === 'lion_den') {
-        this.inspectorDescEl.textContent += '\n[STRUCTURE: INDESTRUCTIBLE BEDROCK CAVERN - Immune to all damage]';
-        this.inspectorHpFillEl.style.width = '100%';
-        this.inspectorHpFillEl.style.backgroundColor = '#64748b';
+        this.inspectorDescEl.textContent += '\n[NATURAL CAVERN: Indestructible - Only the lion can be slain]';
+        if (this.inspectorHpFillEl.parentElement) {
+          this.inspectorHpFillEl.parentElement.style.display = 'none';
+        }
       } else {
         const hpPct = Math.max(0, Math.min(100, (selectedBuilding.hp / selectedBuilding.maxHp) * 100));
         this.inspectorHpFillEl.style.width = `${hpPct}%`;
@@ -628,6 +635,15 @@ export class HUDController {
   private renderBuildingUnitRecruitment(selectedBuilding: BuildingEntity, isUnderConstruction: boolean): void {
     if (!this.buildItemsContainerEl || !selectedBuilding.def.producesUnits) return;
 
+    const isSpawnBlocked = !isUnderConstruction && selectedBuilding.isSpawnBlocked;
+
+    if (isSpawnBlocked) {
+      const blockedBanner = document.createElement('div');
+      blockedBanner.style.cssText = 'grid-column: 1 / -1; padding: 5px 7px; margin-bottom: 4px; background: rgba(127, 29, 29, 0.55); border: 1px solid #ef4444; border-radius: 2px; font-size: 10px; color: #fecaca; line-height: 1.3; width: 100%; box-sizing: border-box;';
+      blockedBanner.innerHTML = '<strong>⚠ Exit Blocked:</strong> Structure is surrounded. Clear adjacent space to deploy or train units.';
+      this.buildItemsContainerEl.appendChild(blockedBanner);
+    }
+
     for (const uId of selectedBuilding.def.producesUnits) {
       const uDef = UNITS[uId];
       if (!uDef) continue;
@@ -651,10 +667,13 @@ export class HUDController {
       trainBtn.className = 'svga-btn build-btn';
       trainBtn.style.cssText = selectedBuilding.def.producesUnits.length === 1 ? 'grid-column: 1 / -1; width: 100%;' : '';
       const trainSeconds = uDef.trainTime || 5;
+      const isDisabled = isUnderConstruction || isSpawnBlocked;
       trainBtn.title = isUnderConstruction ?
         `Cannot train during construction (${Math.floor(selectedBuilding.buildProgress * 100)}%)` :
-        `Train ${uDef.name} (${uCostText}, Supply: ${uDef.supplyCost}, Time: ${trainSeconds}s) - ${uDef.description}`;
-      if (isUnderConstruction) {
+        (isSpawnBlocked ?
+          `Cannot train: ${selectedBuilding.def.name} exit is completely blocked` :
+          `Train ${uDef.name} (${uCostText}, Supply: ${uDef.supplyCost}, Time: ${trainSeconds}s) - ${uDef.description}`);
+      if (isDisabled) {
         trainBtn.style.opacity = '0.5';
         trainBtn.style.cursor = 'not-allowed';
       }
@@ -672,6 +691,14 @@ export class HUDController {
           });
           return;
         }
+        if (isSpawnBlocked) {
+          EventBus.get().emit('advisor:message', {
+            speaker: 'tarkhunta',
+            text: `${selectedBuilding.def.name} is completely surrounded! Clear space around the structure before training more units.`,
+            isAlert: true
+          });
+          return;
+        }
         if (this.onTrainUnit) this.onTrainUnit(uId);
       };
       this.buildItemsContainerEl.appendChild(trainBtn);
@@ -680,18 +707,20 @@ export class HUDController {
     // Live Training Queue & Progress Display (full-width spanning both columns)
     if (selectedBuilding.trainingQueue && selectedBuilding.trainingQueue.length > 0) {
       const queueBox = document.createElement('div');
-      queueBox.style.cssText = 'grid-column: 1 / -1; margin-top: 6px; padding: 4px 6px; background: #1c140e; border: 1px solid #78350f; border-radius: 2px; width: 100%; box-sizing: border-box;';
       const current = selectedBuilding.trainingQueue[0];
       const curDef = UNITS[current.unitDefId];
       const curShortName = curDef ? curDef.name.split(' ')[0] : current.unitDefId;
       const progressPct = Math.max(0, Math.min(100, Math.floor((1 - current.remainingTime / current.totalTime) * 100)));
+      const isHaltedAt100 = selectedBuilding.isSpawnBlocked && current.remainingTime <= 0;
+
+      queueBox.style.cssText = `grid-column: 1 / -1; margin-top: 6px; padding: 4px 6px; background: #1c140e; border: 1px solid ${isHaltedAt100 ? '#ef4444' : '#78350f'}; border-radius: 2px; width: 100%; box-sizing: border-box;`;
       queueBox.innerHTML = `
-        <div style="display: flex; justify-content: space-between; font-size: 10px; color: #fbbf24; font-weight: bold;">
-          <span>Training: ${curShortName}</span>
-          <span>${Math.ceil(current.remainingTime)}s (${progressPct}%)</span>
+        <div style="display: flex; justify-content: space-between; font-size: 10px; color: ${isHaltedAt100 ? '#fca5a5' : '#fbbf24'}; font-weight: bold;">
+          <span>${isHaltedAt100 ? 'Blocked: ' : 'Training: '}${curShortName}</span>
+          <span>${isHaltedAt100 ? '100% (NO SPACE)' : `${Math.ceil(current.remainingTime)}s (${progressPct}%)`}</span>
         </div>
-        <div style="width: 100%; height: 5px; background: #332211; margin-top: 3px; border: 1px solid #553311; border-radius: 1px; overflow: hidden;">
-          <div style="width: ${progressPct}%; height: 100%; background: #38bdf8;"></div>
+        <div style="width: 100%; height: 5px; background: #332211; margin-top: 3px; border: 1px solid ${isHaltedAt100 ? '#991b1b' : '#553311'}; border-radius: 1px; overflow: hidden;">
+          <div style="width: ${isHaltedAt100 ? 100 : progressPct}%; height: 100%; background: ${isHaltedAt100 ? '#ef4444' : '#38bdf8'};"></div>
         </div>
         ${selectedBuilding.trainingQueue.length > 1 ? `
           <div style="font-size: 9px; color: #94a3b8; margin-top: 3px;">

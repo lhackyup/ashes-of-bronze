@@ -58,6 +58,23 @@ export class FogRenderer {
     this.fogState.fill(val);
   }
 
+  public serializeState(): string {
+    let out = '';
+    for (let i = 0; i < this.fogState.length; i++) {
+      out += String(this.fogState[i]);
+    }
+    return out;
+  }
+
+  public restoreState(serialized: string): void {
+    this.fogState.fill(FOG_UNEXPLORED);
+    const len = Math.min(this.fogState.length, serialized.length);
+    for (let i = 0; i < len; i++) {
+      const code = serialized.charCodeAt(i) - 48;
+      this.fogState[i] = code === FOG_VISIBLE ? FOG_VISIBLE : (code === FOG_EXPLORED ? FOG_EXPLORED : FOG_UNEXPLORED);
+    }
+  }
+
   // Dune II Crisp Tile-Based Fog Rendering
   public render(ctx: CanvasRenderingContext2D, camera: Camera2D): void {
     const startTileX = Math.max(0, Math.floor(camera.x / TILE_SIZE));

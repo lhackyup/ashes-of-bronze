@@ -4,6 +4,7 @@ import { CAMPAIGN_SCENARIOS } from '../data/campaignActs.ts';
 
 export class TitleScreen {
   private overlayEl: HTMLElement | null = null;
+  public onResumeSavedBattle?: () => void;
   public onContinue?: () => void;
   public onOpenPrologue?: () => void;
   public onOpenEpilogue?: () => void;
@@ -107,6 +108,20 @@ export class TitleScreen {
 
         <!-- ACTION BUTTONS -->
         <div style="display: flex; flex-direction: column; gap: 12px; width: 340px;">
+          <button id="title-btn-resume-battle" class="svga-btn" style="
+            display: none;
+            padding: 12px 16px;
+            font-size: 13px;
+            font-weight: 900;
+            letter-spacing: 0.8px;
+            background: linear-gradient(180deg, #1f6b4b 0%, #12402d 100%);
+            border-color: #2de0a5;
+            color: #ecfdf5;
+            box-shadow: 0 0 14px rgba(45, 224, 165, 0.3);
+          ">
+            💾 RESUME SAVED BATTLE
+          </button>
+
           <button id="title-btn-continue" class="svga-btn" style="
             padding: 12px 20px;
             font-size: 15px;
@@ -183,6 +198,11 @@ export class TitleScreen {
   }
 
   private bindEvents(): void {
+    document.getElementById('title-btn-resume-battle')?.addEventListener('click', () => {
+      EventBus.get().emit('audio:command');
+      if (this.onResumeSavedBattle) this.onResumeSavedBattle();
+    });
+
     document.getElementById('title-btn-continue')?.addEventListener('click', () => {
       EventBus.get().emit('audio:click');
       if (this.onContinue) this.onContinue();
@@ -224,7 +244,25 @@ export class TitleScreen {
   }
 
   public refreshState(): void {
-    const save = SaveManager.get().getData();
+    const saveMgr = SaveManager.get();
+    const save = saveMgr.getData();
+
+    const resumeBtn = document.getElementById('title-btn-resume-battle');
+    if (resumeBtn) {
+      const battleSnap = saveMgr.getBattleSnapshot();
+      if (battleSnap && saveMgr.isScenarioUnlocked(battleSnap.scenarioId)) {
+        const mins = Math.floor((battleSnap.elapsedSeconds || 0) / 60);
+        const secs = Math.floor((battleSnap.elapsedSeconds || 0) % 60);
+        const timeStr = `${mins}:${secs < 10 ? '0' : ''}${secs}`;
+        const scMeta = CAMPAIGN_SCENARIOS.find(s => s.id === battleSnap.scenarioId);
+        const shortLabel = scMeta ? `Sc. ${scMeta.scenarioIndex}: ${scMeta.title}` : battleSnap.scenarioTitle;
+        resumeBtn.style.display = 'flex';
+        resumeBtn.textContent = `💾 RESUME BATTLE (${shortLabel} · ${timeStr})`;
+      } else {
+        resumeBtn.style.display = 'none';
+      }
+    }
+
     const continueBtn = document.getElementById('title-btn-continue');
     if (continueBtn) {
       if (save.completedScenarios.length > 0) {
