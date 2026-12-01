@@ -9,6 +9,7 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc && vite build",
+    "build:itch": "tsc && vite build --mode itch && mkdir -p itch-release && rm -f itch-release/ashes-of-bronze-itch.zip && (cd dist-itch && zip -r ../itch-release/ashes-of-bronze-itch.zip .)",
     "preview": "vite preview"
   },
   "devDependencies": {

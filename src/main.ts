@@ -2867,6 +2867,18 @@ class GameApp {
 
   private setupInputHandlers(): void {
     window.addEventListener('keydown', (e) => {
+      if (
+        e.code === 'ArrowUp' ||
+        e.code === 'ArrowDown' ||
+        e.code === 'ArrowLeft' ||
+        e.code === 'ArrowRight' ||
+        e.code === 'Space'
+      ) {
+        const tag = (e.target as HTMLElement | null)?.tagName;
+        if (tag !== 'INPUT' && tag !== 'TEXTAREA') {
+          e.preventDefault();
+        }
+      }
       this.keysDown.add(e.code);
       if (e.code === 'Escape') {
         if (this.objectiveManager?.isGameOver) {
@@ -2907,6 +2919,8 @@ class GameApp {
     }, { passive: false });
 
     this.canvas.addEventListener('mousedown', (e) => {
+      // Ensure iframe receives keyboard focus on click (important for itch.io embeds)
+      window.focus();
       // Begin BGM on first interaction
       this.audio.startBGM();
       this.isCommandManuallyArmed = false;
